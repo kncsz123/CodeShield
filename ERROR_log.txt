@@ -1,0 +1,13 @@
+ERROR: Cannot install -r requirements.txt (line 18) and pytest==8.0.0 because these package versions have conflicting dependencies.
+The conflict is caused by:
+    The user requested pytest==8.0.0
+    pytest-asyncio 0.23.4 depends on pytest<8 and >=7.0.0
+
+Additionally, some packages in these conflicts have no matching distributions available for your environment:
+    pytest
+
+To fix this you could try to:
+1. loosen the range of package versions you've specified
+2. remove package versions to allow pip to attempt to solve the dependency conflict
+
+ERROR: ResolutionImpossible: for help visit https://pip.pypa.io/en/latest/topics/dependency-resolution/#dealing-with-dependency-conflicts

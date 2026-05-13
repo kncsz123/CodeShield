@@ -1,0 +1,258 @@
+AI 编程模块接口处理流程与原理
+
+本文档基于项目实际代码，详细说明 AI 辅助编程模块 3 个接口的处理流程和技术原理。
+
+
+==================================================
+接口 1：初始化项目向量库与知识图谱
+==================================================
+
+接口路径：POST /AIPrograming/init_graph
+服务层：backend/app/services/ai_programming/InitGraph.py
+工具层：tree_sitter_util.py、chroma_util.py、neo4j_util.py、project_walker.py
+
+一、接口用途
+
+在使用 AI 编程辅助功能之前，需要先调用此接口对目标项目进行预处理。
+该接口遍历项目中所有代码文件，将代码结构写入 Neo4j 图数据库，
+将代码片段向量化后写入 ChromaDB。后续代码补全和问答依赖此数据。
+
+二、处理流程
+
+第 1 步：参数校验
+  控制层提取 project_path，校验非空。
+  服务层校验路径是否存在于文件系统中，不存在返回 404。
+
+第 2 步：清理旧数据
+  调用 Neo4jUtil.clear_project_graph(project_path)。
+  执行 Cypher：MATCH (n {project_path: $path}) DETACH DELETE n。
+  删除 Neo4j 中该项目的全部旧节点和关系。
+
+第 3 步：递归遍历项目代码文件
+  调用 ProjectWalker.get_code_files(project_path)。
+  自动过滤 node_modules、.git、__pycache__ 等非代码目录。
+  逐个读取文件内容，跳过空文件。
+
+第 4 步：向量库处理（ChromaDB）
+  调用 TreeSitterUtil.chunk_code_semantically(content, max_lines=100) 语义切块。
+  切块原理：
+    用 Tree-sitter 将代码解析为 AST。
+    按 AST 顶层节点边界（类、函数、全局变量）分割。
+    每个切块保持完整语义单元，不在函数中间断开。
+    单个节点超过 max_lines 则单独成块。
+    Tree-sitter 不可用时降级为按固定行数切块。
+  调用 ChromaUtil.save_chunks(project_path, file_path, chunks) 写入 ChromaDB。
+  ChromaDB 用 sentence-transformer 模型将代码文本转为向量。
+  集合名基于项目路径 MD5 哈希，每条记录元数据包含 file_path 和 project_path。
+
+第 5 步：图数据库处理（Neo4j）
+  调用 TreeSitterUtil.parse_code(content) 深度解析代码结构。
+  解析原理：
+    用 Tree-sitter 解析 AST，递归遍历节点，提取：
+      类定义：类名、父类列表、起止行号
+      函数定义：函数名、参数列表、所属类、内部调用函数、起止行号
+      导入语句：区分 import 和 from-import，记录模块名和完整语句
+  调用 Neo4jUtil.create_structure_node(project_path, file_path, structures) 写入 Neo4j。
+  创建的节点：File、Class、Function、Module。
+  创建的关系：
+    CONTAINS_CLASS（文件包含类）
+    DEFINES_FUNCTION（文件定义函数）
+    BELONGS_TO_CLASS（函数属于类）
+    INHERITS（类继承）
+    CALLS（函数调用）
+    IMPORTS_FROM（文件导入模块）
+  所有节点和关系使用 MERGE 操作保证幂等性。
+
+第 6 步：返回结果
+  返回 chroma_status 和 neo4j_status 均为 ok。
+  单个文件出错不中断整体流程，打印日志后继续处理下一个。
+
+三、技术原理总结
+  本接口核心是构建两套检索基础设施：
+    向量检索基础：ChromaDB 存储代码语义向量，支持相似度检索。
+    图谱检索基础：Neo4j 存储代码结构关系，支持调用链和依赖查询。
+  两者共同构成 GraphRAG 的数据底座。
+
+
+==================================================
+接口 2：TAB 智能代码补全
+==================================================
+
+接口路径：POST /AIPrograming/tab_complete
+服务层：backend/app/services/ai_programming/TabComplete.py
+工具层：chroma_util.py、neo4j_util.py、llm_util.py
+
+一、接口用途
+
+用户在编辑器中编写代码时，将光标前的代码上下文发送到后端，
+后端结合项目向量库和知识图谱，调用大语言模型生成可直接插入的代码补全片段。
+
+二、处理流程
+
+第 1 步：参数校验
+  提取 project_path、file_path、current_code、cursor_code，校验非空。
+
+第 2 步：ChromaDB 向量检索
+  以 cursor_code 作为查询文本，调用
+  ChromaUtil.query_similar_code(project_path, cursor_code, n_results=5)。
+  检索原理：
+    ChromaDB 将查询文本通过 sentence-transformer 转为向量。
+    在项目集合中计算查询向量与所有已存代码片段的余弦距离。
+    返回距离最近的 5 个代码片段。
+    每个结果包含 code_chunk、file_path、distance。
+  将检索结果拼接为文本块：
+    【相似代码参考】
+    --- 文件名 (相似度: 0.85) ---
+    代码内容
+
+第 3 步：Neo4j 图谱检索
+  调用 Neo4jUtil.get_functions_in_file(file_path) 获取当前文件函数。
+  调用 Neo4jUtil.get_callable_functions_in_project(project_path, file_path)
+  获取项目内所有可调用函数。
+  原理：通过 Cypher 查询 Function 节点，提取函数签名和定义位置。
+  合并去重后拼接为文本块：
+    【项目内真实可用函数】
+    - function_name(param1, param2) (定义于: filename.py)
+
+第 4 步：构造 Prompt
+  将以下内容组装为完整 Prompt：
+    1. 项目内真实可用函数列表（来自 Neo4j）
+    2. 语义相似的代码参考片段（来自 ChromaDB）
+    3. 当前文件完整代码
+    4. 光标位置上下文
+  末尾附加约束指令：
+    只返回可直接插入的代码片段
+    不要解释，不要额外 markdown
+    严格匹配编程语言和代码风格
+    优先复用项目已有函数、类、变量
+    不凭空引入未导入的依赖
+
+第 5 步：调用大语言模型
+  通过 LLMUtil.get_completion(prompt) 发送 Prompt 到模型 API。
+  LLMUtil 内部通过 HTTP POST 请求调用模型接口，等待返回补全文本。
+
+第 6 步：返回补全代码
+  将模型返回文本作为 completion 字段返回前端。
+  前端可直接将该文本插入编辑器光标位置。
+
+三、技术原理总结
+  本接口体现 GraphRAG 核心思路：
+    向量检索（RAG）：ChromaDB 找到语义相似代码片段作为参考。
+    图谱检索（Graph）：Neo4j 获取项目内真实函数签名，防止模型编造函数。
+    增强生成：将检索结果注入 Prompt，让模型在项目真实上下文中生成补全代码。
+
+
+==================================================
+接口 3：AI 编程问答
+==================================================
+
+接口路径：POST /AIPrograming/ai_ask
+服务层：backend/app/services/ai_programming/AiAsk.py
+工具层：chroma_util.py、neo4j_util.py、llm_util.py、db_util.py
+
+一、接口用途
+
+用户可以通过自然语言向 AI 提问，问题可以面向当前文件、选中代码，也可以面向项目任意位置的代码。
+AI 会结合项目代码图谱、相似代码和可选的当前文件内容进行分析回答。
+问答记录保存到 MySQL 的 ai_chat 表中。
+
+二、处理流程
+
+第 1 步：参数校验
+  提取 project_path、question、file_path、current_code、thinking_enabled。
+  project_path、question 为必填。
+  file_path、current_code 为选填，用于用户询问当前文件或选中代码场景。
+  thinking_enabled 为选填布尔值，表示是否启用模型深度思考，默认 false。
+
+第 2 步：ChromaDB 向量检索
+  以 question 作为查询文本，调用
+  ChromaUtil.query_similar_code(project_path, question, n_results=10)。
+  返回与问题语义最相关的 10 个代码片段。
+  检索数量比代码补全多（10 vs 5），问答场景需要更多上下文参考。
+
+第 3 步：Neo4j 图谱检索（三个维度）
+
+  与代码补全不同，AI 问答从 Neo4j 获取三类结构化信息：
+
+  3.1 项目文件结构：
+    调用 Neo4jUtil.get_project_file_structure(project_path)。
+    Cypher 查询所有 File 节点及关联的 Class 和 Function 节点。
+    拼接为文本：每个文件包含哪些类和函数。
+
+  3.2 函数调用关系：
+    调用 Neo4jUtil.get_function_call_relationships(project_path)。
+    Cypher 查询所有 CALLS 关系。
+    拼接为文本：哪个函数调用了哪个函数，分别在哪个文件中。
+
+  3.3 模块导入依赖：
+    调用 Neo4jUtil.get_module_dependencies(project_path)。
+    Cypher 查询所有 IMPORTS_FROM 关系。
+    拼接为文本：哪个文件导入了哪个模块，导入语句是什么。
+
+  三类信息合并为完整的项目结构上下文文本块。
+
+第 4 步：构造 Prompt
+
+  Prompt 由两部分组成：
+
+  System Prompt（系统提示词）：
+    定义 AI 角色为资深开发工程师。
+    要求结合项目实际代码结构作答。
+    禁止编造项目不存在的接口、函数。
+    要求输出条理清晰的文字解答和代码示例。
+
+  User Prompt（用户提示词），按以下顺序拼接：
+    1. 项目结构上下文（来自 Neo4j 三维度检索结果）
+    2. 相关代码片段（来自 ChromaDB 向量检索结果）
+    3. 当前上下文（可选：file_path、current_code；未传时提示模型基于项目图谱和检索结果回答）
+    4. 用户的原始问题
+
+第 5 步：调用大语言模型
+  通过 LLMUtil.get_completion(prompt, system_prompt, temperature=0.7, thinking_enabled=thinking_enabled) 调用模型。
+  temperature 设为 0.7，比代码补全更高，允许更灵活的自然语言回答。
+  thinking_enabled 为 true 时，请求体会携带 thinking: {"type": "enabled"}，用于启用模型深度思考。
+
+第 6 步：保存问答记录
+  调用 DBUtil.save_ai_chat_record(user_id, project_path, question, answer, code_context)。
+  将以下数据写入 MySQL 的 ai_chat 表：
+    user_id -> ai_chat.user_id（用户 ID）
+    project_path -> ai_chat.project_path（项目路径）
+    question -> ai_chat.question（用户问题）
+    answer -> ai_chat.answer（AI 回答）
+    code_context -> ai_chat.code_context（Neo4j + ChromaDB + 当前文件代码拼接的上下文）
+
+第 7 步：返回结果
+  返回 answer（AI 回答内容）、question（原始问题）和 thinking_enabled（本次是否启用深度思考）给前端。
+
+三、技术原理总结
+
+  AI 问答接口是 GraphRAG 最完整的体现：
+    1. 向量检索提供语义相关的代码片段，帮助理解问题涉及的具体代码逻辑。
+    2. 图谱检索提供项目级结构化知识（文件结构、调用链、依赖关系），
+       帮助从全局视角理解项目架构。
+    3. 当前文件代码提供局部上下文，帮助精确定位问题所在。
+    4. 三类上下文融合后注入 Prompt，大幅减少模型幻觉，提高回答准确性。
+    5. 问答记录持久化到数据库，可用于审计、回溯和效果评估。
+
+
+==================================================
+三个接口之间的关系
+==================================================
+
+init_graph 是 tab_complete 和 ai_ask 的前置依赖。
+
+在调用 tab_complete 或 ai_ask 之前，必须先调用 init_graph 对项目初始化。
+否则 ChromaDB 中没有该项目的代码向量，Neo4j 中没有该项目的代码图谱，
+检索阶段返回空结果，大模型只能基于当前文件代码回答，失去 GraphRAG 增强效果。
+
+数据流向：
+
+  init_graph：
+    代码文件 -> Tree-sitter 解析 -> ChromaDB（向量）+ Neo4j（图谱）
+
+  tab_complete：
+    光标上下文 -> ChromaDB 检索 + Neo4j 检索 -> 拼接 Prompt -> LLM -> 补全代码
+
+  ai_ask：
+    用户问题 -> ChromaDB 检索 + Neo4j 三维度检索
+    -> 拼接 Prompt -> LLM -> 回答 -> 保存到 MySQL

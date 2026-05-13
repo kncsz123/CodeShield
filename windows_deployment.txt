@@ -1,0 +1,440 @@
+CodeShield Windows 部署流程
+
+部署方式：Waitress（后端）+ Nginx（反向代理 + 前端静态资源）
+适用环境：Windows 10 / Windows 11 / Windows Server
+项目类型：Vue 3 前端 + Flask 后端
+默认端口：前端 80，后端 5000
+
+
+==================================================
+一、部署前准备
+==================================================
+
+1. 软件环境要求
+
+Python 3.10 或以上
+Node.js 18 或以上（用于构建前端）
+MySQL 8.0
+Neo4j 5.x
+Nginx for Windows
+Git
+
+2. 检查 Python 版本
+
+打开 PowerShell 或 CMD 执行：
+
+python --version
+
+应显示 Python 3.10.x 或以上。
+
+3. 检查 Node.js 版本
+
+node --version
+npm --version
+
+应显示 Node.js 18.x 或以上。
+
+4. 获取项目代码
+
+将项目代码放到指定目录，例如：
+
+D:\CodeShield
+
+后续文档以此路径为准。
+
+
+==================================================
+二、后端部署
+==================================================
+
+1. 创建虚拟环境
+
+打开 PowerShell，进入项目根目录：
+
+cd D:\CodeShield
+
+创建虚拟环境：
+
+python -m venv .venv
+
+激活虚拟环境：
+
+.\.venv\Scripts\Activate.ps1
+
+如果 PowerShell 提示无法运行脚本，先执行：
+
+Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+
+2. 安装后端依赖
+
+pip install -r requirements.txt
+
+额外安装 Windows 下的生产服务器 Waitress：
+
+pip install waitress
+
+说明：Windows 下不支持 Gunicorn，使用 Waitress 替代。
+
+3. 配置环境变量
+
+编辑项目根目录的 .env 文件：
+
+DB_HOST=localhost
+DB_PORT=3306
+DB_USER=root
+DB_PASSWORD=your_mysql_password
+DB_NAME=code_shield
+DB_CHARSET=utf8mb4
+
+NEO4J_URI=bolt://localhost:7687
+NEO4J_USER=neo4j
+NEO4J_PASSWORD=your_neo4j_password
+
+GLM_API_KEY=your_glm_api_key
+JWT_SECRET_KEY=your_jwt_secret_key_at_least_32_bytes
+
+4. 初始化 MySQL 数据库
+
+打开 MySQL 命令行或 Navicat，执行：
+
+CREATE DATABASE IF NOT EXISTS code_shield
+  DEFAULT CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
+
+USE code_shield;
+
+CREATE TABLE IF NOT EXISTS `user` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `username` varchar(50) NOT NULL,
+  `password` varchar(100) NOT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `username_unique` (`username`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `ai_chat` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `user_id` int unsigned NOT NULL,
+  `project_path` varchar(512) NOT NULL,
+  `question` text NOT NULL,
+  `answer` text NOT NULL,
+  `code_context` text,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_user_id` (`user_id`),
+  KEY `idx_project_path` (`project_path`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+5. 启动 Neo4j
+
+如果使用 Neo4j Desktop，打开 Neo4j Desktop 并启动对应数据库。
+如果使用 Neo4j 社区版，双击 bin\neo4j.bat console 启动。
+
+验证 Neo4j 是否启动：
+
+浏览器访问 http://localhost:7474
+
+6. 测试后端是否能启动
+
+cd D:\CodeShield\backend\app
+python app.py
+
+看到以下日志说明后端正常：
+
+成功连接到 MySQL 数据库: code_shield
+Running on http://127.0.0.1:5000
+
+确认可以启动后按 Ctrl+C 关闭。
+
+7. 使用 Waitress 启动后端（生产方式）
+
+cd D:\CodeShield\backend\app
+
+waitress-serve --listen=127.0.0.1:5000 --threads=4 app:app
+
+参数说明：
+  --listen=127.0.0.1:5000  监听本机 5000 端口
+  --threads=4              使用 4 个线程处理请求
+  app:app                  第一个 app 是 app.py 文件名，第二个 app 是 Flask 实例名
+
+Waitress 启动后会显示：
+
+Serving on http://127.0.0.1:5000
+
+8. 后台运行后端（可选）
+
+方式一：使用 nssm 注册为 Windows 服务
+
+下载 nssm：https://nssm.cc/download
+解压后将 nssm.exe 放到系统 PATH 目录。
+
+执行：
+
+nssm install CodeShieldBackend
+
+在弹出界面中填写：
+
+Path:       D:\CodeShield\.venv\Scripts\waitress-serve.exe
+Startup directory: D:\CodeShield\backend\app
+Arguments:  --listen=127.0.0.1:5000 --threads=4 app:app
+
+点击 Install service。
+
+启动服务：
+
+nssm start CodeShieldBackend
+
+方式二：使用 PowerShell 后台启动
+
+Start-Process -NoNewWindow -FilePath "D:\CodeShield\.venv\Scripts\waitress-serve.exe" -ArgumentList "--listen=127.0.0.1:5000 --threads=4 app:app" -WorkingDirectory "D:\CodeShield\backend\app"
+
+
+==================================================
+三、前端部署
+==================================================
+
+1. 安装前端依赖
+
+cd D:\CodeShield\frontend
+
+npm install
+
+2. 修改前端接口地址
+
+找到前端项目中的接口配置文件（通常为 .env.production 或 src/config 下的配置文件），
+将后端接口地址改为：
+
+VITE_API_BASE_URL=http://localhost/api
+
+或根据前端框架的配置方式修改 axios 的 baseURL。
+
+3. 构建前端
+
+npm run build
+
+构建完成后会生成 dist 目录，例如：
+
+D:\CodeShield\frontend\dist
+
+dist 目录中包含 index.html 和 assets 目录，这是最终的静态资源。
+
+4. 将 dist 目录复制到 Nginx 目录
+
+将 dist 目录的内容复制到 Nginx 的 html 目录下，或者直接在 Nginx 配置中指定 dist 路径。
+
+建议将 dist 复制到：
+
+D:\nginx\html\codeshield\
+
+复制命令：
+
+xcopy /E /I /Y "D:\CodeShield\frontend\dist\*" "D:\nginx\html\codeshield\"
+
+
+==================================================
+四、Nginx 安装和配置
+==================================================
+
+1. 下载 Nginx
+
+下载地址：https://nginx.org/en/download.html
+选择 Windows 版本（Stable version），例如 nginx-1.24.0.zip。
+解压到 D:\nginx。
+
+2. 配置 Nginx
+
+编辑 D:\nginx\conf\nginx.conf，替换或追加以下内容：
+
+worker_processes  1;
+
+events {
+    worker_connections  1024;
+}
+
+http {
+    include       mime.types;
+    default_type  application/octet-stream;
+    sendfile      on;
+    keepalive_timeout  65;
+    client_max_body_size 50m;
+
+    server {
+        listen       80;
+        server_name  localhost;
+
+        # 前端静态资源
+        location / {
+            root   html/codeshield;
+            index  index.html;
+            try_files $uri $uri/ /index.html;
+        }
+
+        # 后端 API 反向代理
+        location /UserManagement/ {
+            proxy_pass http://127.0.0.1:5000/UserManagement/;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_read_timeout 120s;
+        }
+
+        location /FileManagement/ {
+            proxy_pass http://127.0.0.1:5000/FileManagement/;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_read_timeout 120s;
+        }
+
+        location /AIPrograming/ {
+            proxy_pass http://127.0.0.1:5000/AIPrograming/;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_read_timeout 180s;
+        }
+
+        location /VulnerabilityDetection/ {
+            proxy_pass http://127.0.0.1:5000/VulnerabilityDetection/;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_read_timeout 180s;
+        }
+    }
+}
+
+配置说明：
+  listen 80：Nginx 监听 80 端口，用户访问 http://localhost 即可打开前端页面。
+  location /：前端静态资源，指向 html/codeshield 目录。
+  try_files：Vue 单页应用路由支持，所有非文件请求都返回 index.html。
+  location /UserManagement/ 等：将后端 API 请求转发到 127.0.0.1:5000。
+  proxy_read_timeout：AI 和漏洞检测接口耗时较长，设为 180 秒。
+  client_max_body_size：上传代码文件时可能较大，设为 50m。
+
+3. 启动 Nginx
+
+cd D:\nginx
+start nginx
+
+4. 验证 Nginx 是否启动
+
+浏览器访问：
+
+http://localhost
+
+如果看到前端页面，说明 Nginx 和前端部署成功。
+如果看到 Nginx 默认欢迎页，说明前端文件没有正确放到 html/codeshield 目录。
+
+5. Nginx 常用命令
+
+以下命令需在 D:\nginx 目录下执行：
+
+启动：
+  start nginx
+
+停止：
+  nginx -s stop
+
+重载配置（修改 nginx.conf 后执行）：
+  nginx -s reload
+
+检查配置文件语法：
+  nginx -t
+
+
+==================================================
+五、完整启动顺序
+==================================================
+
+1. 启动 MySQL（如果未设为开机自启）
+2. 启动 Neo4j
+3. 启动后端：
+
+cd D:\CodeShield\backend\app
+D:\CodeShield\.venv\Scripts\waitress-serve.exe --listen=127.0.0.1:5000 --threads=4 app:app
+
+4. 启动 Nginx：
+
+cd D:\nginx
+start nginx
+
+5. 浏览器访问：
+
+http://localhost
+
+
+==================================================
+六、验证部署结果
+==================================================
+
+1. 验证前端
+
+浏览器访问 http://localhost，应看到前端页面。
+
+2. 验证后端（通过 Nginx 代理）
+
+浏览器或 Apifox 中测试：
+
+POST http://localhost/UserManagement/Register
+Body：{"username":"testuser","password":"123456"}
+
+预期返回：{"code":200,"msg":"注册成功"}
+
+POST http://localhost/UserManagement/Login
+Body：{"username":"testuser","password":"123456"}
+
+预期返回：{"code":200,"msg":"登录成功","token":"..."}
+
+3. 验证 API 代理
+
+GET http://localhost/FileManagement/FileTraversal?path=D:/CodeShield/backend
+Headers：Authorization: Bearer token字符串
+
+预期返回包含文件树结构的 JSON。
+
+
+==================================================
+七、常见问题处理
+==================================================
+
+1. Nginx 启动失败：端口被占用
+
+查看 80 端口占用：
+
+netstat -ano | findstr :80
+
+如果被占用，修改 nginx.conf 中 listen 端口为其他值，例如 8080。
+
+2. 后端无法连接 MySQL
+
+检查 MySQL 服务是否启动：
+
+在 Windows 服务管理器中查看 MySQL 服务状态。
+或在 CMD 中执行：net start mysql
+
+检查 .env 中的数据库配置是否正确。
+
+3. 前端页面空白
+
+检查 D:\nginx\html\codeshield\ 目录下是否存在 index.html。
+检查浏览器控制台是否有 404 错误。
+如果使用了 Vue Router history 模式，确认 nginx.conf 中有 try_files 配置。
+
+4. API 请求 502 Bad Gateway
+
+说明 Nginx 无法连接后端。
+检查 Waitress 是否正在运行。
+检查 Waitress 监听地址是否为 127.0.0.1:5000。
+
+5. API 请求超时
+
+AI 接口和漏洞检测接口调用大模型耗时较长。
+确认 nginx.conf 中 proxy_read_timeout 设置为 180s 或更大。
+确认 Waitress 没有连接超时限制。
+
+6. 跨域问题
+
+通过 Nginx 代理后，前端和后端在同一个域（localhost:80）下，不会有跨域问题。
+如果前端开发时直接访问后端 5000 端口，需要在 Flask 中配置 CORS。

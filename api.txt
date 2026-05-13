@@ -1,0 +1,786 @@
+CodeShield Apifox 接口测试文档
+
+基础地址：http://127.0.0.1:5000
+请求格式：JSON
+公共 Header：Content-Type: application/json
+鉴权：除注册、登录外，其余接口均需 Header：Authorization: Bearer <token>
+
+通用鉴权错误：
+未传 Token：{"code":401,"msg":"Token is missing"}
+Token 无效：{"code":401,"msg":"Token is invalid"}
+
+==================================================
+一、用户管理
+==================================================
+
+1. 用户注册
+POST /UserManagement/Register
+无需 Token
+
+请求参数：
+{
+  "username": "string，必填，用户名",
+  "password": "string，必填，密码"
+}
+
+请求示例：
+{
+  "username": "testuser",
+  "password": "123456"
+}
+
+成功返回：
+{
+  "code": 200,
+  "msg": "注册成功"
+}
+
+失败返回：
+{
+  "code": 400,
+  "msg": "参数缺失"
+}
+或
+{
+  "code": 400,
+  "msg": "用户名已存在"
+}
+
+--------------------------------------------------
+
+2. 用户登录
+POST /UserManagement/Login
+无需 Token
+
+请求参数：
+{
+  "username": "string，必填，用户名",
+  "password": "string，必填，密码"
+}
+
+请求示例：
+{
+  "username": "testuser",
+  "password": "123456"
+}
+
+成功返回：
+{
+  "code": 200,
+  "msg": "登录成功",
+  "token": "JWT字符串，后续接口放入 Authorization"
+}
+
+失败返回：
+{
+  "code": 401,
+  "msg": "用户名或密码错误"
+}
+
+==================================================
+二、文件管理
+==================================================
+
+3. 遍历文件目录
+GET 或 POST /FileManagement/FileTraversal
+GET 方式可在 Params 中传 path；POST 方式可在 Body JSON 中传 path
+需要 Token
+
+请求参数：
+{
+  "path": "string，必填，要遍历的文件夹绝对路径"
+}
+
+请求示例：
+{
+  "path": "D:/CodeShield/backend"
+}
+
+成功返回：
+{
+  "code": 200,
+  "data": [
+    {
+      "name": "app",
+      "path": "D:/CodeShield/backend/app",
+      "type": "folder",
+      "children": [
+        {
+          "name": "app.py",
+          "path": "D:/CodeShield/backend/app/app.py",
+          "type": "file"
+        }
+      ]
+    }
+  ]
+}
+
+失败返回：
+{
+  "code": 404,
+  "msg": "路径不存在"
+}
+
+--------------------------------------------------
+
+4. 读取文件
+GET 或 POST /FileManagement/ReadFile
+GET 方式可在 Params 中传 path；POST 方式可在 Body JSON 中传 path
+需要 Token
+
+请求参数：
+{
+  "path": "string，必填，要读取的文件绝对路径"
+}
+
+请求示例：
+{
+  "path": "D:/CodeShield/backend/app/app.py"
+}
+
+成功返回：
+{
+  "code": 200,
+  "content": "文件内容字符串"
+}
+
+失败返回：
+{
+  "code": 400,
+  "msg": "读取失败: 具体错误信息"
+}
+
+--------------------------------------------------
+
+5. 创建文件
+POST /FileManagement/CreateFile
+需要 Token
+
+请求参数：
+{
+  "path": "string，必填，要创建的文件绝对路径"
+}
+
+请求示例：
+{
+  "path": "D:/CodeShield/test_api/demo.py"
+}
+
+成功返回：
+{
+  "code": 200,
+  "msg": "文件 \"demo.py\" 创建成功"
+}
+
+失败返回：
+{
+  "code": 400,
+  "msg": "文件创建失败: 具体错误信息"
+}
+
+--------------------------------------------------
+
+6. 创建文件夹
+POST /FileManagement/CreateFolder
+需要 Token
+
+请求参数：
+{
+  "path": "string，必填，要创建的文件夹绝对路径"
+}
+
+请求示例：
+{
+  "path": "D:/CodeShield/test_api/new_folder"
+}
+
+成功返回：
+{
+  "code": 200,
+  "msg": "文件夹 \"new_folder\" 创建成功"
+}
+
+失败返回：
+{
+  "code": 400,
+  "msg": "文件夹创建失败: 具体错误信息"
+}
+
+--------------------------------------------------
+
+7. 删除文件
+DELETE 或 POST /FileManagement/DeleteFile
+DELETE 方式可在 Params 中传 path；POST 方式可在 Body JSON 中传 path
+需要 Token
+
+请求参数：
+{
+  "path": "string，必填，要删除的文件绝对路径"
+}
+
+请求示例：
+{
+  "path": "D:/CodeShield/test_api/demo.py"
+}
+
+成功返回：
+{
+  "code": 200,
+  "msg": "文件 \"demo.py\" 删除成功"
+}
+
+失败返回：
+{
+  "code": 404,
+  "msg": "文件不存在"
+}
+或
+{
+  "code": 400,
+  "msg": "指定路径不是文件"
+}
+
+--------------------------------------------------
+
+8. 删除文件夹
+DELETE 或 POST /FileManagement/DeleteFolder
+DELETE 方式可在 Params 中传 path；POST 方式可在 Body JSON 中传 path
+需要 Token
+
+请求参数：
+{
+  "path": "string，必填，要删除的文件夹绝对路径"
+}
+
+请求示例：
+{
+  "path": "D:/CodeShield/test_api/new_folder"
+}
+
+成功返回：
+{
+  "code": 200,
+  "msg": "文件夹 \"new_folder\" 及其内容删除成功"
+}
+
+失败返回：
+{
+  "code": 404,
+  "msg": "文件夹不存在"
+}
+或
+{
+  "code": 400,
+  "msg": "指定路径不是文件夹"
+}
+
+--------------------------------------------------
+
+9. 移动文件
+PUT、PATCH 或 POST /FileManagement/MoveFile
+PUT/PATCH/POST 均可在 Body JSON 中传 src、dst；PUT/PATCH 也可在 Params 中传 src、dst
+需要 Token
+
+请求参数：
+{
+  "src": "string，必填，源文件路径",
+  "dst": "string，必填，目标文件路径"
+}
+
+请求示例：
+{
+  "src": "D:/CodeShield/test_api/demo.py",
+  "dst": "D:/CodeShield/test_api/moved/demo.py"
+}
+
+成功返回：
+{
+  "code": 200,
+  "msg": "移动成功"
+}
+
+失败返回：
+{
+  "code": 400,
+  "msg": "具体错误信息"
+}
+
+--------------------------------------------------
+
+10. 保存文件
+PUT、PATCH 或 POST /FileManagement/SaveFile
+推荐 PUT；Body JSON 中传 path、content
+需要 Token
+
+请求参数：
+{
+  "path": "string，必填，要保存的文件路径",
+  "content": "string，必填，文件内容，会覆盖原内容"
+}
+
+请求示例：
+{
+  "path": "D:/CodeShield/test_api/demo.py",
+  "content": "def hello():\n    return 'hello CodeShield'\n"
+}
+
+成功返回：
+{
+  "code": 200,
+  "msg": "保存成功"
+}
+
+失败返回：
+{
+  "code": 400,
+  "msg": "具体错误信息"
+}
+
+--------------------------------------------------
+
+11. 重命名文件或文件夹
+POST /FileManagement/RenameFile
+需要 Token
+
+请求参数：
+{
+  "old_path": "string，必填，原文件或文件夹路径",
+  "new_name": "string，必填，新名称，不是完整路径"
+}
+
+请求示例：
+{
+  "old_path": "D:/CodeShield/test_api/demo.py",
+  "new_name": "demo_rename.py"
+}
+
+成功返回：
+{
+  "code": 200,
+  "msg": "重命名成功"
+}
+
+失败返回：
+{
+  "code": 400,
+  "msg": "具体错误信息"
+}
+
+==================================================
+三、AI 辅助编程
+==================================================
+
+12. 初始化项目向量库和知识图谱
+POST /AIPrograming/init_graph
+需要 Token
+
+请求参数：
+{
+  "project_path": "string，必填，要初始化的项目根目录绝对路径"
+}
+
+请求示例：
+{
+  "project_path": "D:/CodeShield/backend"
+}
+
+成功返回：
+{
+  "code": 200,
+  "msg": "项目向量库 + 知识图谱 初始化完成",
+  "chroma_status": "ok",
+  "neo4j_status": "ok"
+}
+
+失败返回：
+{
+  "code": 400,
+  "msg": "项目路径不能为空"
+}
+或
+{
+  "code": 404,
+  "msg": "项目路径不存在"
+}
+
+--------------------------------------------------
+
+13. TAB 智能代码补全
+POST /AIPrograming/tab_complete
+需要 Token
+
+请求参数：
+{
+  "project_path": "string，必填，当前项目根目录绝对路径",
+  "file_path": "string，必填，当前文件绝对路径",
+  "current_code": "string，必填，当前文件完整代码",
+  "cursor_code": "string，必填，光标前代码上下文"
+}
+
+请求示例：
+{
+  "project_path": "D:/CodeShield/backend",
+  "file_path": "D:/CodeShield/backend/app/demo.py",
+  "current_code": "def add(a, b):\n    ",
+  "cursor_code": "def add(a, b):\n    "
+}
+
+成功返回：
+{
+  "code": 200,
+  "msg": "补全成功",
+  "completion": "return a + b"
+}
+
+失败返回：
+{
+  "code": 400,
+  "msg": "参数缺失"
+}
+
+--------------------------------------------------
+
+14. AI 编程问答
+POST /AIPrograming/ai_ask
+需要 Token
+
+请求参数：
+{
+  "project_path": "string，必填，当前项目根目录绝对路径",
+  "question": "string，必填，用户问题",
+  "file_path": "string，选填，当前文件绝对路径；用户问当前文件或选中代码时建议传，问项目级问题时可不传",
+  "current_code": "string，选填，当前文件完整代码或用户选中代码；用户问当前代码时建议传，问项目其它位置代码时可不传",
+  "thinking_enabled": "boolean，选填，是否启用深度思考，默认 false；true 表示请求模型使用 thinking.enabled",
+  "stream": "boolean，选填，是否启用 SSE 流式返回，默认 false；true 时响应 Content-Type 为 text/event-stream"
+}
+
+请求示例 1：询问当前文件或选中代码，普通 JSON 返回
+{
+  "project_path": "D:/CodeShield/backend",
+  "file_path": "D:/CodeShield/backend/app/demo.py",
+  "question": "请解释这段代码的作用，并指出是否有安全风险",
+  "current_code": "def login(username):\n    sql = 'select * from users where username=' + username\n    return sql\n",
+  "thinking_enabled": false,
+  "stream": false
+}
+
+请求示例 2：询问项目级问题，不传当前文件代码，启用 SSE 流式返回
+{
+  "project_path": "D:/CodeShield/backend",
+  "question": "这个项目的登录流程是什么？相关代码在哪里？",
+  "thinking_enabled": true
+}
+
+成功返回：
+{
+  "code": 200,
+  "msg": "AI 回答成功",
+  "answer": "AI回答内容",
+  "question": "原始问题",
+  "thinking_enabled": true
+}
+
+失败返回：
+{
+  "code": 400,
+  "msg": "参数缺失: project_path, question 均为必填项"
+}
+
+==================================================
+四、代码脆弱性分析
+==================================================
+
+15. 单文件漏洞检测
+POST /VulnerabilityDetection/FileDetection
+需要 Token
+
+说明：
+file_content 为选填参数。传入时后端优先检测该内容；不传时后端根据 file_path 读取文件。
+本接口已接入 GraphRAG：检测时会结合 ChromaDB 相关代码片段和 Neo4j 当前文件图谱上下文。
+
+请求参数：
+{
+  "project_path": "string，必填，当前项目根目录绝对路径",
+  "file_path": "string，必填，当前检测文件绝对路径",
+  "file_content": "string，选填，当前检测文件完整代码内容；不传时后端根据 file_path 读取文件内容"
+}
+
+请求示例：
+{
+  "project_path": "D:/CodeShield/demo_project",
+  "file_path": "D:/CodeShield/demo_project/app.py",
+  "file_content": "def get_user(user_id):\n    query = 'SELECT * FROM users WHERE id = ' + user_id\n    return query\n"
+}
+
+成功返回格式：
+{
+  "code": 200,
+  "msg": "文件漏洞检测完成",
+  "data": {
+    "project_path": "string",
+    "file_path": "string",
+    "content_source": "request 或 file_path，表示检测代码来源",
+    "graphrag_enabled": true,
+    "total_vulns": 1,
+    "statistics": {
+      "Critical": 0,
+      "High": 1,
+      "Medium": 0,
+      "Low": 0
+    },
+    "vulnerabilities": [
+      {
+        "line_number": "string，漏洞行号",
+        "vuln_name": "string，漏洞名称",
+        "cwe_code": "string，CWE编号",
+        "cwe_name": "string，CWE英文名称",
+        "cwe_match_level": "string，精确匹配/父类兜底/未匹配",
+        "cwe_parent_chain": ["string，父类CWE链"],
+        "cwe_match_reason": "string，CWE匹配原因",
+        "cvss_score": 8.1,
+        "cvss_vector": "string，CVSS 3.1 向量",
+        "cvss_reason": "string，CVSS评分原因",
+        "risk_level_en": "High",
+        "risk_level_zh": "高危",
+        "description": "string，漏洞描述",
+        "exploit_method": "string，利用方式和危害",
+        "repair_priority": "P1",
+        "repair_suggestion": "string，修复建议",
+        "secure_code_example": "string，安全代码示例"
+      }
+    ]
+  }
+}
+
+成功返回示例：
+{
+  "code": 200,
+  "msg": "文件漏洞检测完成",
+  "data": {
+    "project_path": "D:/CodeShield/demo_project",
+    "file_path": "D:/CodeShield/demo_project/app.py",
+    "content_source": "file_path",
+    "graphrag_enabled": true,
+    "total_vulns": 1,
+    "statistics": {"Critical": 0, "High": 1, "Medium": 0, "Low": 0},
+    "vulnerabilities": [
+      {
+        "line_number": "2",
+        "vuln_name": "SQL注入",
+        "cwe_code": "CWE-89",
+        "cwe_name": "SQL Injection",
+        "cwe_match_level": "精确匹配",
+        "cwe_parent_chain": ["CWE-20", "CWE-707"],
+        "cwe_match_reason": "代码将用户输入直接拼接进SQL语句，匹配SQL注入特征。",
+        "cvss_score": 8.1,
+        "cvss_vector": "AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "cvss_reason": "远程可利用、攻击复杂度低、可能影响机密性和完整性。",
+        "risk_level_en": "High",
+        "risk_level_zh": "高危",
+        "description": "用户输入被直接拼接进 SQL 语句中。",
+        "exploit_method": "攻击者可构造恶意参数改变 SQL 语义。",
+        "repair_priority": "P1",
+        "repair_suggestion": "使用参数化查询替代字符串拼接。",
+        "secure_code_example": "cursor.execute('SELECT * FROM users WHERE id=%s', (user_id,))"
+      }
+    ]
+  }
+}
+
+无漏洞返回示例：
+{
+  "code": 200,
+  "msg": "文件漏洞检测完成",
+  "data": {
+    "project_path": "D:/CodeShield/demo_project",
+    "file_path": "D:/CodeShield/demo_project/app.py",
+    "content_source": "file_path",
+    "graphrag_enabled": true,
+    "total_vulns": 0,
+    "statistics": {"Critical": 0, "High": 0, "Medium": 0, "Low": 0},
+    "vulnerabilities": []
+  }
+}
+
+失败返回：
+{
+  "code": 400,
+  "msg": "参数缺失：project_path, file_path 均为必填项"
+}
+
+--------------------------------------------------
+
+16. 项目级漏洞检测
+POST /VulnerabilityDetection/ProjectDetection
+需要 Token
+
+请求参数：
+{
+  "project_path": "string，必填，要扫描的项目根目录绝对路径"
+}
+
+请求示例：
+{
+  "project_path": "D:/CodeShield/demo_project"
+}
+
+成功返回格式：
+{
+  "code": 200,
+  "msg": "项目漏洞扫描完成",
+  "data": {
+    "project_path": "string",
+    "summary": {
+      "total_files_scanned": 8,
+      "total_vulnerable_files": 1,
+      "total_vulnerabilities": 2,
+      "overall_rating": "高危",
+      "risk_distribution": {"Critical": 0, "High": 1, "Medium": 1, "Low": 0},
+      "cwe_distribution": {"CWE-89 (SQL注入)": 1}
+    },
+    "details": {
+      "app.py": [
+        {
+          "line_number": "2",
+          "vuln_name": "SQL注入",
+          "cwe_code": "CWE-89",
+          "cvss_score": 8.1,
+          "risk_level_en": "High",
+          "risk_level_zh": "高危",
+          "description": "漏洞描述",
+          "exploit_method": "利用方式"
+        }
+      ]
+    }
+  }
+}
+
+失败返回：
+{
+  "code": 400,
+  "msg": "参数缺失：project_path 是必填项"
+}
+或
+{
+  "code": 400,
+  "msg": "无效的项目路径"
+}
+
+--------------------------------------------------
+
+17. 文件单条漏洞修复
+POST /VulnerabilityDetection/FileVulnerabilityRepair
+需要 Token
+
+请求参数：
+{
+  "project_path": "string，必填，当前项目根目录绝对路径",
+  "file_path": "string，必填，当前文件绝对路径",
+  "original_code": "string，必填，原始完整代码",
+  "vulnerability_details": {
+    "line_number": "string，必填，漏洞行号",
+    "vuln_name": "string，必填，漏洞名称",
+    "description": "string，必填，漏洞描述",
+    "cwe_code": "string，选填，CWE编号",
+    "cvss_score": 8.1,
+    "risk_level_zh": "高危"
+  }
+}
+
+请求示例：
+{
+  "project_path": "D:/CodeShield/demo_project",
+  "file_path": "D:/CodeShield/demo_project/app.py",
+  "original_code": "def get_user(user_id):\n    query = 'SELECT * FROM users WHERE id = ' + user_id\n    return query\n",
+  "vulnerability_details": {
+    "line_number": "2",
+    "vuln_name": "SQL注入",
+    "cwe_code": "CWE-89",
+    "cvss_score": 8.1,
+    "risk_level_zh": "高危",
+    "description": "用户输入被直接拼接进 SQL 语句中。"
+  }
+}
+
+成功返回格式：
+{
+  "code": 200,
+  "msg": "漏洞修复方案已生成",
+  "data": {
+    "project_path": "string",
+    "file_path": "string",
+    "original_vulnerability": {
+      "vuln_name": "string",
+      "cwe_code": "string",
+      "cvss_score": 8.1,
+      "risk_level_zh": "高危",
+      "line_number": "2"
+    },
+    "repaired_code": "string，修复后的代码",
+    "repair_explanation": "string，修复说明"
+  }
+}
+
+失败返回：
+{
+  "code": 400,
+  "msg": "参数缺失：project_path, file_path, original_code, vulnerability_details 均为必填项"
+}
+或
+{
+  "code": 400,
+  "msg": "vulnerability_details 缺少必要字段: line_number"
+}
+
+==================================================
+18. 漏洞检测 PDF 报告生成
+==================================================
+
+POST /VulnerabilityDetection/GeneratePDFReport
+需要 Token
+
+业务逻辑：
+前端在单文件或项目级漏洞检测完成后，点击“导出 PDF 报告”。前端将当前检测结果 scan_result 发送给后端，后端统一整理报告标题、项目路径、扫描摘要、风险分布、CWE 分布、漏洞详情和处置建议，并生成 PDF 文件流返回给前端下载。
+
+请求参数：
+{
+  "project_path": "string，必填，当前项目根目录绝对路径",
+  "report_type": "string，选填，project 或 file，默认 project",
+  "scan_result": "object，必填，单文件检测或项目级检测接口返回的 data 对象"
+}
+
+成功返回：
+直接返回 PDF 文件流。
+响应头示例：
+Content-Type: application/pdf
+Content-Disposition: attachment; filename=CodeShield_demo_project_20250514_153000.pdf
+
+失败返回：
+{
+  "code": 400,
+  "msg": "参数缺失：project_path, scan_result 均为必填项"
+}
+或
+{
+  "code": 400,
+  "msg": "report_type 仅支持 project 或 file"
+}
+
+==================================================
+五、Apifox 测试顺序建议
+==================================================
+
+1. 启动后端：进入 backend/app，执行 python app.py
+2. 调用 /UserManagement/Register 注册用户
+3. 调用 /UserManagement/Login 登录，复制 token
+4. 在 Apifox 中配置全局 Header：Authorization: Bearer <token>
+5. 先测试文件管理接口
+6. 再测试 /VulnerabilityDetection/FileDetection
+7. 最后测试依赖 Neo4j、ChromaDB、Tree-sitter、大模型的 AI 和项目级接口
+
+注意：
+1. 当前 app.py 中导入 controllers.xxx，但实际目录是 api，若启动报错需修正导入路径。
+2. vulnerability_controller.py 当前只导入 file_detection_service，ProjectDetection 和 FileVulnerabilityRepair 如报错需补充导入。
+3. AiAsk.py 使用 DBUtil，但当前 db_util.py 未看到 DBUtil 类，ai_ask 如报错需修复该处。
+
+CWE 来自 MITRE 官方库，项目里先用常见 CWE 手动建小型图谱即可。

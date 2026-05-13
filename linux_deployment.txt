@@ -1,0 +1,935 @@
+CodeShield 部署流程
+
+部署方式：Gunicorn + Docker
+适用环境：Linux 服务器
+项目类型：Flask 后端服务
+默认端口：5000
+
+==================================================
+一、部署前准备
+==================================================
+
+1. 服务器环境要求
+
+建议配置：
+
+CPU：2 核及以上
+内存：4 GB 及以上
+磁盘：20 GB 及以上
+系统：Ubuntu 20.04 / Ubuntu 22.04 / CentOS 7 及以上
+
+需要安装的软件：
+
+Docker
+Docker Compose
+Git
+
+2. 检查 Docker 是否安装
+
+执行命令：
+
+docker -v
+
+docker compose version
+
+如果能看到版本号，说明 Docker 和 Docker Compose 已安装。
+
+3. 获取项目代码
+
+进入服务器上的部署目录，例如：
+
+cd /opt
+
+拉取或上传项目代码后，项目目录示例为：
+
+/opt/CodeShield
+
+进入项目根目录：
+
+cd /opt/CodeShield
+
+==================================================
+二、项目目录说明
+==================================================
+
+项目主要目录结构如下：
+
+CodeShield/
+├── backend/
+│   └── app/
+│       ├── app.py
+│       ├── api/
+│       ├── services/
+│       └── utils/
+├── requirements.txt
+├── Dockerfile
+├── .env
+└── deployment.txt
+
+后端入口文件：
+
+backend/app/app.py
+
+Flask 应用对象：
+
+app
+
+Gunicorn 启动模块路径：
+
+app:app
+
+注意：Gunicorn 启动命令需要在 backend/app 目录下执行，或者在 Dockerfile 中将工作目录设置为 /app/backend/app。
+
+==================================================
+三、环境变量配置
+==================================================
+
+项目根目录下创建或修改 .env 文件。
+
+示例配置：
+
+DB_HOST=mysql
+DB_PORT=3306
+DB_USER=root
+DB_PASSWORD=your_mysql_password
+DB_NAME=code_shield
+DB_CHARSET=utf8mb4
+
+NEO4J_URI=bolt://neo4j:7687
+NEO4J_USER=neo4j
+NEO4J_PASSWORD=your_neo4j_password
+
+GLM_API_KEY=your_glm_api_key
+
+说明：
+
+1. 使用 Docker Compose 部署时，MySQL 服务名建议写 mysql，不要写 localhost。
+2. 使用 Docker Compose 部署时，Neo4j 服务名建议写 neo4j，不要写 localhost。
+3. 如果 MySQL 和 Neo4j 使用服务器外部已有服务，则 DB_HOST 和 NEO4J_URI 改成实际 IP 或域名。
+4. 不建议在代码中硬编码数据库密码和模型 API Key。
+
+==================================================
+四、补充依赖文件
+==================================================
+
+确认 requirements.txt 中至少包含以下依赖：
+
+flask
+pymysql
+pyjwt
+python-dotenv
+requests
+gunicorn
+chromadb
+neo4j
+py2neo
+tree-sitter
+
+如果 requirements.txt 中没有 gunicorn 和 pyjwt，需要加入：
+
+gunicorn
+pyjwt
+
+安装依赖时 Docker 会自动执行 pip install -r requirements.txt。
+
+==================================================
+五、Dockerfile 配置
+==================================================
+
+项目根目录 Dockerfile 建议内容如下：
+
+FROM python:3.10-slim
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    gcc \
+    git \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt /app/requirements.txt
+
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir -r /app/requirements.txt
+
+COPY . /app
+
+WORKDIR /app/backend/app
+
+EXPOSE 5000
+
+CMD ["gunicorn", "-w", "4", "-b", "0.0.0.0:5000", "app:app", "--timeout", "120"]
+
+参数说明：
+
+-w 4：启动 4 个 worker 进程
+-b 0.0.0.0:5000：容器内监听 5000 端口
+app:app：第一个 app 是 app.py 文件名，第二个 app 是 Flask 实例名
+--timeout 120：请求超时时间 120 秒，AI 接口耗时较长时建议设置大一些
+
+==================================================
+六、Docker Compose 配置
+==================================================
+
+在项目根目录创建 docker-compose.yml。
+
+示例内容：
+
+version: "3.9"
+
+services:
+  codeshield-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: codeshield-backend
+    restart: always
+    env_file:
+      - .env
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./chroma_db_data:/app/backend/app/chroma_db_data
+      - ./logs:/app/logs
+    depends_on:
+      - mysql
+      - neo4j
+    networks:
+      - codeshield-net
+
+  mysql:
+    image: mysql:8.0
+    container_name: codeshield-mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: your_mysql_password
+      MYSQL_DATABASE: code_shield
+      TZ: Asia/Shanghai
+    ports:
+      - "3306:3306"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - ./mysql_data:/var/lib/mysql
+      - ./mysql_init:/docker-entrypoint-initdb.d
+    networks:
+      - codeshield-net
+
+  neo4j:
+    image: neo4j:5
+    container_name: codeshield-neo4j
+    restart: always
+    environment:
+      NEO4J_AUTH: neo4j/your_neo4j_password
+      NEO4J_dbms_security_auth__enabled: "true"
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - ./neo4j_data:/data
+      - ./neo4j_logs:/logs
+    networks:
+      - codeshield-net
+
+networks:
+  codeshield-net:
+    driver: bridge
+
+注意：
+
+1. docker-compose.yml 中 MySQL 密码要和 .env 中 DB_PASSWORD 保持一致。
+2. docker-compose.yml 中 Neo4j 密码要和 .env 中 NEO4J_PASSWORD 保持一致。
+3. 如果宿主机 3306、7474、7687、5000 端口被占用，需要修改左侧端口。
+4. ChromaDB 本地数据会挂载到 ./chroma_db_data，避免容器重建后向量数据丢失。
+
+==================================================
+七、MySQL 初始化
+==================================================
+
+1. 创建初始化目录
+
+在项目根目录执行：
+
+mkdir -p mysql_init
+
+2. 创建初始化 SQL 文件
+
+创建文件：
+
+mysql_init/init.sql
+
+内容如下：
+
+CREATE DATABASE IF NOT EXISTS code_shield DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+USE code_shield;
+
+CREATE TABLE IF NOT EXISTS users (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  username VARCHAR(64) NOT NULL UNIQUE,
+  password VARCHAR(128) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+3. 首次启动 MySQL 时会自动执行 mysql_init 目录下的 SQL 文件。
+
+如果 MySQL 容器已经初始化过，再修改 init.sql 不会自动重新执行。需要手动进入数据库执行，或删除 mysql_data 后重新初始化。
+
+==================================================
+八、构建和启动服务
+==================================================
+
+1. 构建镜像
+
+在项目根目录执行：
+
+docker compose build
+
+2. 启动服务
+
+执行：
+
+docker compose up -d
+
+3. 查看容器状态
+
+执行：
+
+docker compose ps
+
+正常情况下应看到：
+
+codeshield-backend  running
+codeshield-mysql    running
+codeshield-neo4j    running
+
+4. 查看后端日志
+
+执行：
+
+docker logs -f codeshield-backend
+
+如果看到类似内容，说明后端已经启动：
+
+Listening at: http://0.0.0.0:5000
+Booting worker with pid
+
+==================================================
+九、验证部署结果
+==================================================
+
+1. 验证后端端口
+
+在服务器上执行：
+
+curl http://127.0.0.1:5000
+
+如果返回 404，也说明 Flask 服务已经响应，因为当前项目没有配置根路径接口。
+
+2. 测试注册接口
+
+curl -X POST http://127.0.0.1:5000/UserManagement/Register \
+  -H "Content-Type: application/json" \
+  -d '{"username":"testuser","password":"123456"}'
+
+可能返回：
+
+{"code":200,"msg":"注册成功"}
+
+如果用户已存在，可能返回：
+
+{"code":400,"msg":"用户名已存在"}
+
+3. 测试登录接口
+
+curl -X POST http://127.0.0.1:5000/UserManagement/Login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"testuser","password":"123456"}'
+
+成功返回示例：
+
+{"code":200,"msg":"登录成功","token":"token字符串"}
+
+4. 测试需要 Token 的接口
+
+先复制登录接口返回的 token，然后执行：
+
+curl -X GET "http://127.0.0.1:5000/FileManagement/FileTraversal?path=/app" \
+  -H "Authorization: Bearer token字符串"
+
+==================================================
+十、Apifox 测试配置
+==================================================
+
+1. Apifox 基础地址
+
+http://服务器IP:5000
+
+本机测试可以使用：
+
+http://127.0.0.1:5000
+
+2. 登录接口
+
+POST /UserManagement/Login
+
+Body 使用 JSON：
+
+{
+  "username": "testuser",
+  "password": "123456"
+}
+
+3. Token 传递方式
+
+登录成功后复制 token。
+
+在需要鉴权的接口 Headers 中添加：
+
+Authorization: Bearer token字符串
+Content-Type: application/json
+
+4. 推荐测试顺序
+
+先测试：
+
+/UserManagement/Register
+/UserManagement/Login
+/FileManagement/FileTraversal
+/FileManagement/ReadFile
+
+再测试：
+
+/VulnerabilityDetection/FileDetection
+/AIPrograming/init_graph
+/AIPrograming/tab_complete
+/AIPrograming/ai_ask
+
+==================================================
+十一、常用运维命令
+==================================================
+
+1. 启动全部服务
+
+docker compose up -d
+
+2. 停止全部服务
+
+docker compose down
+
+3. 重启后端服务
+
+docker compose restart codeshield-backend
+
+4. 查看后端日志
+
+docker logs -f codeshield-backend
+
+5. 查看 MySQL 日志
+
+docker logs -f codeshield-mysql
+
+6. 查看 Neo4j 日志
+
+docker logs -f codeshield-neo4j
+
+7. 进入后端容器
+
+docker exec -it codeshield-backend bash
+
+8. 进入 MySQL 容器
+
+docker exec -it codeshield-mysql mysql -uroot -p
+
+9. 进入 Neo4j 容器
+
+docker exec -it codeshield-neo4j bash
+
+10. 重新构建并启动
+
+docker compose down
+
+docker compose build --no-cache
+
+docker compose up -d
+
+==================================================
+十二、生产环境建议
+==================================================
+
+1. 不要使用 Flask 自带开发服务器
+
+开发环境可以使用：
+
+python app.py
+
+生产环境应使用 Gunicorn：
+
+gunicorn -w 4 -b 0.0.0.0:5000 app:app --timeout 120
+
+2. 不要把数据库密码写死在代码中
+
+建议统一放到 .env 中，通过环境变量读取。
+
+3. 不要把 .env 提交到公开仓库
+
+.env 中包含数据库密码、Neo4j 密码、模型 API Key 等敏感信息。
+
+4. 建议使用 Nginx 反向代理
+
+生产环境可以用 Nginx 代理到后端容器的 5000 端口。
+
+Nginx 示例：
+
+server {
+    listen 80;
+    server_name your_domain.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:5000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+
+5. 建议开放必要端口
+
+后端服务：5000
+Neo4j 浏览器：7474
+Neo4j Bolt：7687
+MySQL：3306
+
+如果 MySQL 和 Neo4j 只给容器内部访问，生产环境可以不对公网开放 3306、7474、7687。
+
+==================================================
+十三、常见问题处理
+==================================================
+
+1. 后端连接不上 MySQL
+
+检查 .env：
+
+DB_HOST=mysql
+DB_PORT=3306
+DB_USER=root
+DB_PASSWORD=your_mysql_password
+DB_NAME=code_shield
+
+检查 docker-compose.yml 中 MYSQL_ROOT_PASSWORD 是否和 DB_PASSWORD 一致。
+
+查看 MySQL 容器日志：
+
+docker logs -f codeshield-mysql
+
+2. 后端连接不上 Neo4j
+
+检查 .env：
+
+NEO4J_URI=bolt://neo4j:7687
+NEO4J_USER=neo4j
+NEO4J_PASSWORD=your_neo4j_password
+
+检查 docker-compose.yml 中 NEO4J_AUTH 是否和 NEO4J_PASSWORD 一致。
+
+查看 Neo4j 容器日志：
+
+docker logs -f codeshield-neo4j
+
+3. 访问接口返回 Token is missing
+
+说明请求头没有传 Authorization。
+
+正确格式：
+
+Authorization: Bearer token字符串
+
+Bearer 后面需要有一个空格。
+
+4. 访问接口返回 Token is invalid
+
+可能原因：
+
+Token 写错
+Token 过期
+Authorization 格式不正确
+后端 JWT 密钥变化导致旧 Token 失效
+
+解决方式：
+
+重新调用登录接口获取 Token。
+
+5. chroma.sqlite3 出现
+
+这是 ChromaDB 的本地持久化文件，用于保存向量库数据，不是 MySQL 数据库。
+
+如果删除 chroma_db_data，向量库数据会丢失，需要重新调用 init_graph 初始化。
+
+6. Tree-sitter 加载失败
+
+如果日志出现：
+
+Tree-sitter library not loaded
+
+说明 Tree-sitter 动态库或版本不匹配。
+
+不调用 init_graph 时，一般不影响用户、文件和单文件漏洞检测接口。
+
+如果需要使用 init_graph，需要补充 Tree-sitter 动态库或修改代码解析逻辑为兼容模式。
+
+7. Gunicorn worker timeout
+
+如果 AI 接口耗时较长，可能出现 worker timeout。
+
+可以把启动命令中的超时时间调大：
+
+gunicorn -w 4 -b 0.0.0.0:5000 app:app --timeout 180
+
+8. 端口被占用
+
+查看端口占用：
+
+lsof -i:5000
+
+如果 5000 被占用，可以修改 docker-compose.yml：
+
+ports:
+  - "5001:5000"
+
+此时外部访问地址变为：
+
+http://服务器IP:5001
+
+==================================================
+十四、完整部署命令汇总
+==================================================
+
+进入项目目录：
+
+cd /opt/CodeShield
+
+创建初始化目录：
+
+mkdir -p mysql_init logs chroma_db_data
+
+确认 .env、Dockerfile、docker-compose.yml 配置完成。
+
+构建镜像：
+
+docker compose build
+
+启动服务：
+
+docker compose up -d
+
+查看状态：
+
+docker compose ps
+
+查看后端日志：
+
+docker logs -f codeshield-backend
+
+测试登录接口：
+
+curl -X POST http://127.0.0.1:5000/UserManagement/Login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"testuser","password":"123456"}'
+
+部署完成。
+
+
+==================================================
+十五、前端部署
+==================================================
+
+1. 安装 Node.js
+
+如果服务器上没有 Node.js，可以安装：
+
+curl -fsSL https://deb.nodesource.com/setup_18.x | bash -
+apt-get install -y nodejs
+
+验证：
+
+node --version
+npm --version
+
+2. 安装前端依赖
+
+cd /opt/CodeShield/frontend
+
+npm install
+
+3. 修改前端接口地址
+
+找到前端项目中的接口配置文件（通常为 .env.production 或 src/config 下的配置文件），
+将后端接口地址改为：
+
+VITE_API_BASE_URL=http://你的域名或IP/api
+
+或根据前端框架的配置方式修改 axios 的 baseURL，指向 Nginx 代理后的地址。
+
+如果前端通过 Nginx 代理访问后端，baseURL 可以设为相对路径，例如空字符串或 /。
+
+4. 构建前端
+
+npm run build
+
+构建完成后生成 dist 目录：
+
+/opt/CodeShield/frontend/dist
+
+dist 目录中包含 index.html 和 assets，是最终的静态资源。
+
+5. 部署前端静态资源
+
+将 dist 复制到 Nginx 静态资源目录：
+
+mkdir -p /var/www/codeshield
+cp -r /opt/CodeShield/frontend/dist/* /var/www/codeshield/
+
+
+==================================================
+十六、Nginx 安装和配置
+==================================================
+
+1. 安装 Nginx
+
+Ubuntu / Debian：
+
+apt-get update
+apt-get install -y nginx
+
+CentOS：
+
+yum install -y nginx
+
+验证：
+
+nginx -v
+
+2. 配置 Nginx
+
+创建站点配置文件：
+
+vim /etc/nginx/sites-available/codeshield
+
+内容如下：
+
+server {
+    listen 80;
+    server_name your_domain.com;
+
+    client_max_body_size 50m;
+
+    # 前端静态资源
+    location / {
+        root /var/www/codeshield;
+        index index.html;
+        try_files $uri $uri/ /index.html;
+    }
+
+    # 后端 API 反向代理
+    location /UserManagement/ {
+        proxy_pass http://127.0.0.1:5000/UserManagement/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+    }
+
+    location /FileManagement/ {
+        proxy_pass http://127.0.0.1:5000/FileManagement/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+    }
+
+    location /AIPrograming/ {
+        proxy_pass http://127.0.0.1:5000/AIPrograming/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 180s;
+    }
+
+    location /VulnerabilityDetection/ {
+        proxy_pass http://127.0.0.1:5000/VulnerabilityDetection/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 180s;
+    }
+}
+
+配置说明：
+  listen 80：Nginx 监听 80 端口。
+  location /：前端静态资源，指向 /var/www/codeshield。
+  try_files：Vue 单页应用路由支持，所有非文件请求都返回 index.html。
+  location /UserManagement/ 等：将后端 API 请求转发到 127.0.0.1:5000。
+  proxy_read_timeout：AI 和漏洞检测接口耗时较长，设为 180 秒。
+  client_max_body_size：上传代码文件时可能较大，设为 50m。
+
+如果使用 CentOS 且没有 sites-available 目录，将上面的内容写入：
+
+/etc/nginx/conf.d/codeshield.conf
+
+3. 启用站点（Ubuntu / Debian）
+
+ln -s /etc/nginx/sites-available/codeshield /etc/nginx/sites-enabled/codeshield
+
+删除默认站点（可选）：
+
+rm -f /etc/nginx/sites-enabled/default
+
+4. 检查 Nginx 配置语法
+
+nginx -t
+
+显示 syntax is ok 表示配置正确。
+
+5. 启动或重载 Nginx
+
+systemctl start nginx
+
+如果 Nginx 已经在运行，重载配置：
+
+systemctl reload nginx
+
+设置开机自启：
+
+systemctl enable nginx
+
+6. 验证前端
+
+浏览器访问：
+
+http://你的域名或IP
+
+应看到前端页面。
+
+7. 验证 API 代理
+
+浏览器或 curl 测试：
+
+curl -X POST http://你的域名或IP/UserManagement/Login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"testuser","password":"123456"}'
+
+应返回登录成功的 JSON。
+
+
+==================================================
+十七、Nginx 常用命令
+==================================================
+
+启动：
+  systemctl start nginx
+
+停止：
+  systemctl stop nginx
+
+重载配置：
+  systemctl reload nginx
+
+检查配置语法：
+  nginx -t
+
+查看 Nginx 状态：
+  systemctl status nginx
+
+查看 Nginx 错误日志：
+  tail -f /var/log/nginx/error.log
+
+查看 Nginx 访问日志：
+  tail -f /var/log/nginx/access.log
+
+
+==================================================
+十八、使用 Docker Compose 部署 Nginx（可选）
+==================================================
+
+如果希望 Nginx 也通过 Docker 管理，可以在 docker-compose.yml 中追加：
+
+  nginx:
+    image: nginx:stable
+    container_name: codeshield-nginx
+    restart: always
+    ports:
+      - "80:80"
+    volumes:
+      - ./frontend/dist:/usr/share/nginx/html/codeshield:ro
+      - ./nginx/codeshield.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - codeshield-backend
+    networks:
+      - codeshield-net
+
+同时在项目根目录创建 nginx/codeshield.conf，内容与上面十六节中的 server 块相同，
+但 proxy_pass 中的 127.0.0.1 需要改为 Docker 服务名：
+
+proxy_pass http://codeshield-backend:5000/UserManagement/;
+
+其他 location 块同理。
+
+然后重新构建并启动：
+
+docker compose build
+docker compose up -d
+
+
+==================================================
+十九、完整部署命令汇总（含前端和 Nginx）
+==================================================
+
+进入项目目录：
+
+cd /opt/CodeShield
+
+创建初始化目录：
+
+mkdir -p mysql_init logs chroma_db_data
+
+确认 .env、Dockerfile、docker-compose.yml 配置完成。
+
+构建并启动后端容器：
+
+docker compose build
+docker compose up -d
+
+安装 Node.js 并构建前端：
+
+cd /opt/CodeShield/frontend
+npm install
+npm run build
+
+部署前端静态资源：
+
+mkdir -p /var/www/codeshield
+cp -r /opt/CodeShield/frontend/dist/* /var/www/codeshield/
+
+配置并启动 Nginx：
+
+vim /etc/nginx/sites-available/codeshield
+ln -s /etc/nginx/sites-available/codeshield /etc/nginx/sites-enabled/codeshield
+nginx -t
+systemctl reload nginx
+
+验证：
+
+浏览器访问 http://你的域名或IP
+
+部署完成。
