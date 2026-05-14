@@ -23,17 +23,20 @@ AI 编程模块接口处理流程与原理
   控制层提取 project_path，校验非空。
   服务层校验路径是否存在于文件系统中，不存在返回 404。
 
-第 2 步：清理旧数据
-  调用 Neo4jUtil.clear_project_graph(project_path)。
-  执行 Cypher：MATCH (n {project_path: $path}) DETACH DELETE n。
-  删除 Neo4j 中该项目的全部旧节点和关系。
+第 2 步：检查是否已初始化
+  服务层调用 Neo4jUtil.project_graph_exists(project_path)。
+  如果 Neo4j 中已存在该 project_path 的图谱节点，说明该项目已经初始化过，直接返回 skipped，不再重复清理和重建图谱。
 
-第 3 步：递归遍历项目代码文件
+第 3 步：初始化前清理旧向量数据
+  调用 ChromaUtil.clear_project_collection(project_path)。
+  清除该项目已有向量集合，保证首次初始化时向量库数据干净。
+
+第 4 步：递归遍历项目代码文件
   调用 ProjectWalker.get_code_files(project_path)。
   自动过滤 node_modules、.git、__pycache__ 等非代码目录。
   逐个读取文件内容，跳过空文件。
 
-第 4 步：向量库处理（ChromaDB）
+第 5 步：向量库处理（ChromaDB）
   调用 TreeSitterUtil.chunk_code_semantically(content, max_lines=100) 语义切块。
   切块原理：
     用 Tree-sitter 将代码解析为 AST。
@@ -45,7 +48,7 @@ AI 编程模块接口处理流程与原理
   ChromaDB 用 sentence-transformer 模型将代码文本转为向量。
   集合名基于项目路径 MD5 哈希，每条记录元数据包含 file_path 和 project_path。
 
-第 5 步：图数据库处理（Neo4j）
+第 6 步：图数据库处理（Neo4j）
   调用 TreeSitterUtil.parse_code(content) 深度解析代码结构。
   解析原理：
     用 Tree-sitter 解析 AST，递归遍历节点，提取：
@@ -63,8 +66,9 @@ AI 编程模块接口处理流程与原理
     IMPORTS_FROM（文件导入模块）
   所有节点和关系使用 MERGE 操作保证幂等性。
 
-第 6 步：返回结果
+第 7 步：返回结果
   返回 chroma_status 和 neo4j_status 均为 ok。
+  如果项目图谱已存在，则返回 chroma_status=skipped、neo4j_status=skipped，表示跳过重复初始化。
   单个文件出错不中断整体流程，打印日志后继续处理下一个。
 
 三、技术原理总结
@@ -75,7 +79,46 @@ AI 编程模块接口处理流程与原理
 
 
 ==================================================
-接口 2：TAB 智能代码补全
+接口 2：单文件图谱和向量块增量更新
+==================================================
+
+接口路径：POST /AIPrograming/update_file_graph
+服务层：backend/app/services/ai_programming/UpdateFileGraph.py
+工具层：tree_sitter_util.py、chroma_util.py、neo4j_util.py
+
+一、接口用途
+
+用户保存某个文件后，不重新初始化整个项目，而是只更新该文件对应的 ChromaDB 向量块和 Neo4j 图谱节点。
+这样可以避免全量重建带来的等待时间，同时保证 TAB 补全和 AI 问答使用最新代码上下文。
+
+二、处理流程
+
+第 1 步：参数校验
+  控制层提取 project_path、file_path、file_content。
+  project_path、file_path 为必填，file_content 选填。
+  如果 file_content 未传，则后端根据 file_path 读取磁盘文件内容。
+
+第 2 步：清理当前文件旧数据
+  调用 Neo4jUtil.clear_file_graph(project_path, file_path)，删除当前文件 File 节点及其直接关联的 Class、Function 节点和关系。
+  调用 ChromaUtil.clear_file_chunks(project_path, file_path)，删除当前文件在向量库中的旧代码块。
+
+第 3 步：重新解析当前文件
+  调用 TreeSitterUtil.chunk_code_semantically 重新切分代码块。
+  调用 TreeSitterUtil.parse_code 重新提取类、函数、导入和调用关系。
+
+第 4 步：写入新数据
+  调用 ChromaUtil.save_chunks 写入当前文件新的向量块。
+  调用 Neo4jUtil.create_structure_node 写入当前文件新的图谱节点和关系。
+
+第 5 步：返回结果
+  返回 chroma_status、neo4j_status 和 chunks_count。
+
+三、技术原理总结
+  本接口是增量 GraphRAG 更新机制：以文件为最小更新单位，只清理和重建变更文件的数据，避免保存文件后全项目重建。
+
+
+==================================================
+接口 3：TAB 智能代码补全
 ==================================================
 
 接口路径：POST /AIPrograming/tab_complete
@@ -143,7 +186,7 @@ AI 编程模块接口处理流程与原理
 
 
 ==================================================
-接口 3：AI 编程问答
+接口 4：AI 编程问答
 ==================================================
 
 接口路径：POST /AIPrograming/ai_ask

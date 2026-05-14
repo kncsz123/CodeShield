@@ -24,6 +24,18 @@ class Neo4jUtil:
             raise ConnectionError("Neo4j connection is not established. Please check Neo4j server and credentials.")
 
     @staticmethod
+    def project_graph_exists(project_path):
+        """判断 Neo4j 中是否已存在该项目的图谱节点。"""
+        Neo4jUtil._check_graph_connection()
+        query = "MATCH (n {project_path: $project_path}) RETURN count(n) AS count LIMIT 1"
+        try:
+            result = graph.run(query, project_path=project_path).data()
+            return bool(result and result[0].get('count', 0) > 0)
+        except Exception as e:
+            print(f"Error checking Neo4j graph for project {project_path}: {e}")
+            return False
+
+    @staticmethod
     def clear_project_graph(project_path):
         """清除该项目的旧数据"""
         Neo4jUtil._check_graph_connection()
@@ -34,6 +46,23 @@ class Neo4jUtil:
             return True
         except Exception as e:
             print(f"Error clearing Neo4j graph for project {project_path}: {e}")
+            return False
+
+    @staticmethod
+    def clear_file_graph(project_path, file_path):
+        """清除指定文件在 Neo4j 中的旧图谱节点和关系。"""
+        Neo4jUtil._check_graph_connection()
+        query = """
+        MATCH (f:File {project_path: $project_path, path: $file_path})
+        OPTIONAL MATCH (f)-[:CONTAINS_CLASS|DEFINES_FUNCTION]->(n)
+        DETACH DELETE f, n
+        """
+        try:
+            graph.run(query, project_path=project_path, file_path=file_path)
+            print(f"Cleared Neo4j graph for file: {file_path}")
+            return True
+        except Exception as e:
+            print(f"Error clearing Neo4j graph for file {file_path}: {e}")
             return False
 
     @staticmethod
@@ -209,6 +238,27 @@ class Neo4jUtil:
             return graph.run(query, project_path=project_path).data()
         except Exception as e:
             print(f"Error querying function call relationships for {project_path}: {e}")
+            return []
+
+    @staticmethod
+    def get_file_related_function_calls(project_path, file_path):
+        """
+        只获取与当前文件相关的函数调用关系，避免全项目调用图查询造成单文件检测过慢。
+        """
+        Neo4jUtil._check_graph_connection()
+        query = """
+        MATCH (caller:Function {project_path: $project_path})-[r:CALLS]->(callee:Function {project_path: $project_path})
+        WHERE caller.path = $file_path OR callee.path = $file_path
+        RETURN caller.name AS caller_name,
+               caller.path AS caller_file,
+               callee.name AS callee_name,
+               callee.path AS callee_file
+        LIMIT 120
+        """
+        try:
+            return graph.run(query, project_path=project_path, file_path=file_path).data()
+        except Exception as e:
+            print(f"Error querying file related function calls for {file_path}: {e}")
             return []
 
     @staticmethod

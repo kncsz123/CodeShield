@@ -95,6 +95,15 @@ def _build_ai_ask_context(project_path, question, file_path=None, current_code=N
     return system_prompt, prompt_template, full_code_context_for_db
 
 
+def _save_ai_chat_record_safely(user_id, project_path, question, answer, code_context):
+    try:
+        DBUtil.save_ai_chat_record(user_id, project_path, question, answer, code_context)
+        return None
+    except Exception as save_error:
+        print(f"保存 AI 对话记录失败: {save_error}")
+        return str(save_error)
+
+
 def _stream_ai_answer(user_id, project_path, question, system_prompt, prompt_template,
                       full_code_context_for_db, thinking_enabled=False):
     answer_parts = []
@@ -118,15 +127,23 @@ def _stream_ai_answer(user_id, project_path, question, system_prompt, prompt_tem
             yield _sse_event('message', {'content': chunk})
 
         answer = ''.join(answer_parts)
+        save_warning = None
         if answer:
-            DBUtil.save_ai_chat_record(user_id, project_path, question, answer, full_code_context_for_db)
+            save_warning = _save_ai_chat_record_safely(
+                user_id,
+                project_path,
+                question,
+                answer,
+                full_code_context_for_db
+            )
 
         yield _sse_event('done', {
             'code': 200,
             'msg': 'AI 流式回答完成',
             'answer': answer,
             'question': question,
-            'thinking_enabled': bool(thinking_enabled)
+            'thinking_enabled': bool(thinking_enabled),
+            'save_warning': save_warning
         })
     except Exception as e:
         print(f"AI 流式询问服务出错: {e}")
@@ -185,7 +202,13 @@ def ai_ask_service(user_id, project_path, question, file_path=None, current_code
         if not answer:
             return jsonify({'code': 500, 'msg': 'AI 未能生成有效回答'}), 500
 
-        DBUtil.save_ai_chat_record(user_id, project_path, question, answer, full_code_context_for_db)
+        save_warning = _save_ai_chat_record_safely(
+            user_id,
+            project_path,
+            question,
+            answer,
+            full_code_context_for_db
+        )
 
         return jsonify({
             'code': 200,
@@ -193,7 +216,8 @@ def ai_ask_service(user_id, project_path, question, file_path=None, current_code
             'answer': answer,
             'question': question,
             'thinking_enabled': bool(thinking_enabled),
-            'stream': False
+            'stream': False,
+            'save_warning': save_warning
         }), 200
 
     except ConnectionError as ce:

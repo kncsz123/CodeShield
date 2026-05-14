@@ -1,4 +1,4 @@
-CodeShield Apifox 接口测试文档
+﻿CodeShield Apifox 接口测试文档
 
 基础地址：http://127.0.0.1:5000
 请求格式：JSON
@@ -384,28 +384,92 @@ POST /AIPrograming/init_graph
   "project_path": "D:/CodeShield/backend"
 }
 
+SSE 流式返回说明：
+该接口不新增 API 路径，仍使用 POST /AIPrograming/init_graph，业务逻辑和请求参数不变。响应 Content-Type 为 text/event-stream，后端会按初始化阶段实时推送进度。
+
+进度事件示例：
+event: progress
+data: {"code":200,"type":"start","percent":0,"stage":"validate_params","message":"开始初始化项目向量库和知识图谱"}
+
+event: progress
+data: {"code":200,"type":"progress","percent":8,"stage":"check_existing_graph","message":"正在检查项目图谱是否已存在"}
+
+event: progress
+data: {"code":200,"type":"progress","percent":15,"stage":"clear_chroma","message":"正在清理旧的项目向量集合"}
+
+event: progress
+data: {"code":200,"type":"progress","percent":25,"stage":"scan_files","message":"正在扫描项目代码文件"}
+
+event: progress
+data: {"code":200,"type":"progress","percent":50,"stage":"parse_files","message":"正在解析文件 3/10: app.py","file_path":"D:/CodeShield/backend/app/app.py","current":3,"total":10}
+
+event: progress
+data: {"code":200,"type":"progress","percent":82,"stage":"save_vectors","message":"正在写入向量库，共 120 个代码块"}
+
+最终结果事件：
+event: result
+data: {"code":200,"type":"done","percent":100,"stage":"done","message":"项目向量库 + 知识图谱 初始化完成","msg":"项目向量库 + 知识图谱 初始化完成","chroma_status":"ok","neo4j_status":"ok","chunks_count":120,"files_count":10}
+
+项目图谱已存在时结果事件：
+event: result
+data: {"code":200,"type":"done","percent":100,"stage":"done","message":"该项目图谱已存在，跳过初始化","msg":"该项目图谱已存在，跳过初始化","chroma_status":"skipped","neo4j_status":"skipped","project_path":"D:/CodeShield/backend"}
+
+失败事件：
+event: error
+data: {"code":400,"type":"error","percent":0,"stage":"validate_params","message":"项目路径不能为空","msg":"项目路径不能为空"}
+
+或：
+event: error
+data: {"code":404,"type":"error","percent":0,"stage":"validate_params","message":"项目路径不存在","msg":"项目路径不存在"}
+
+--------------------------------------------------
+
+13. 单文件图谱和向量块增量更新
+POST /AIPrograming/update_file_graph
+需要 Token
+
+业务逻辑：
+用户保存某个文件后，不需要重新初始化整个项目。前端调用该接口，后端只清除并重建该文件对应的 ChromaDB 向量块和 Neo4j 文件图谱节点。
+
+请求参数：
+{
+  "project_path": "string，必填，当前项目根目录绝对路径",
+  "file_path": "string，必填，需要更新的文件绝对路径",
+  "file_content": "string，选填，最新文件内容；不传时后端根据 file_path 读取文件"
+}
+
+请求示例：
+{
+  "project_path": "D:/CodeShield/backend",
+  "file_path": "D:/CodeShield/backend/app/demo.py",
+  "file_content": "def add(a, b):\n    return a + b\n"
+}
+
 成功返回：
 {
   "code": 200,
-  "msg": "项目向量库 + 知识图谱 初始化完成",
+  "msg": "文件图谱和向量块增量更新完成",
+  "project_path": "D:/CodeShield/backend",
+  "file_path": "D:/CodeShield/backend/app/demo.py",
   "chroma_status": "ok",
-  "neo4j_status": "ok"
+  "neo4j_status": "ok",
+  "chunks_count": 1
 }
 
 失败返回：
 {
   "code": 400,
-  "msg": "项目路径不能为空"
+  "msg": "参数缺失: project_path, file_path 均为必填项"
 }
 或
 {
   "code": 404,
-  "msg": "项目路径不存在"
+  "msg": "文件不存在，且未提供 file_content"
 }
 
 --------------------------------------------------
 
-13. TAB 智能代码补全
+14. TAB 智能代码补全
 POST /AIPrograming/tab_complete
 需要 Token
 
@@ -414,7 +478,8 @@ POST /AIPrograming/tab_complete
   "project_path": "string，必填，当前项目根目录绝对路径",
   "file_path": "string，必填，当前文件绝对路径",
   "current_code": "string，必填，当前文件完整代码",
-  "cursor_code": "string，必填，光标前代码上下文"
+  "cursor_code": "string，必填，光标前代码上下文",
+  "stream": "boolean，选填，是否启用 SSE 进度流，默认 false"
 }
 
 请求示例：
@@ -422,7 +487,8 @@ POST /AIPrograming/tab_complete
   "project_path": "D:/CodeShield/backend",
   "file_path": "D:/CodeShield/backend/app/demo.py",
   "current_code": "def add(a, b):\n    ",
-  "cursor_code": "def add(a, b):\n    "
+  "cursor_code": "def add(a, b):\n    ",
+  "stream": false
 }
 
 成功返回：
@@ -432,6 +498,32 @@ POST /AIPrograming/tab_complete
   "completion": "return a + b"
 }
 
+SSE 进度流说明：
+当请求参数包含 "stream": true 时，接口返回 text/event-stream，后端会按阶段实时推送进度。
+
+进度事件：
+event: progress
+data: {"code":200,"percent":10,"stage":"validate_params","message":"参数校验完成"}
+
+event: progress
+data: {"code":200,"percent":25,"stage":"chroma_search","message":"正在检索相似代码"}
+
+event: progress
+data: {"code":200,"percent":45,"stage":"graph_search","message":"正在检索项目函数/类信息"}
+
+event: progress
+data: {"code":200,"percent":60,"stage":"build_prompt","message":"正在构造 Prompt"}
+
+event: progress
+data: {"code":200,"percent":80,"stage":"llm_generate","message":"正在调用模型生成补全"}
+
+最终结果事件：
+event: result
+data: {"code":200,"msg":"补全完成","percent":100,"stage":"done","message":"补全完成","completion":"return a + b"}
+
+失败事件：
+event: error
+data: {"code":500,"msg":"TAB 补全失败: 错误信息","stage":"error","message":"TAB 补全失败"}
 失败返回：
 {
   "code": 400,
@@ -440,7 +532,7 @@ POST /AIPrograming/tab_complete
 
 --------------------------------------------------
 
-14. AI 编程问答
+15. AI 编程问答
 POST /AIPrograming/ai_ask
 需要 Token
 
@@ -487,22 +579,68 @@ POST /AIPrograming/ai_ask
 }
 
 ==================================================
+16. 查询 AI 对话记录
+GET 或 POST /AIPrograming/ai_chat_records
+需要 Token
+
+说明：
+根据当前登录用户 Token 中的用户ID和 project_path 查询 AI 对话记录，返回对话ID、用户问题、AI回答和对话时间。
+GET 方式可在 Params 中传 project_path；POST 方式可在 Body JSON 中传 project_path。
+
+请求参数：
+{
+  "project_path": "string，必填，当前项目根目录绝对路径"
+}
+
+请求示例：
+{
+  "project_path": "D:/CodeShield/backend"
+}
+
+成功返回：
+{
+  "code": 200,
+  "msg": "查询成功",
+  "data": {
+    "user_id": 1,
+    "project_path": "D:/CodeShield/backend",
+    "total": 2,
+    "records": [
+      {
+        "id": 12,
+        "question": "这个项目的登录流程是什么？",
+        "answer": "AI回答内容",
+        "created_at": "2026-05-14 12:30:00"
+      }
+    ]
+  }
+}
+
+失败返回：
+{
+  "code": 400,
+  "msg": "参数缺失: project_path 是必填项"
+}
+
+==================================================
 四、代码脆弱性分析
 ==================================================
 
-15. 单文件漏洞检测
+17. 单文件漏洞检测
 POST /VulnerabilityDetection/FileDetection
 需要 Token
 
 说明：
 file_content 为选填参数。传入时后端优先检测该内容；不传时后端根据 file_path 读取文件。
-本接口已接入 GraphRAG：检测时会结合 ChromaDB 相关代码片段和 Neo4j 当前文件图谱上下文。
+本接口采用完整文件 + GraphRAG + LLM 深度审计：检测时会结合完整文件代码、ChromaDB 相关代码片段和 Neo4j 当前文件图谱上下文。
+如果需要实时进度，传入 stream=true，接口返回 text/event-stream 格式的 SSE 事件流。
 
 请求参数：
 {
   "project_path": "string，必填，当前项目根目录绝对路径",
   "file_path": "string，必填，当前检测文件绝对路径",
-  "file_content": "string，选填，当前检测文件完整代码内容；不传时后端根据 file_path 读取文件内容"
+  "file_content": "string，选填，当前检测文件完整代码内容；不传时后端根据 file_path 读取文件内容",
+  "stream": "boolean，选填，true 时返回 SSE 实时进度流"
 }
 
 请求示例：
@@ -521,6 +659,7 @@ file_content 为选填参数。传入时后端优先检测该内容；不传时�
     "file_path": "string",
     "content_source": "request 或 file_path，表示检测代码来源",
     "graphrag_enabled": true,
+    "detection_mode": "full_file_graphrag_llm_deep_audit",
     "total_vulns": 1,
     "statistics": {
       "Critical": 0,
@@ -561,6 +700,7 @@ file_content 为选填参数。传入时后端优先检测该内容；不传时�
     "file_path": "D:/CodeShield/demo_project/app.py",
     "content_source": "file_path",
     "graphrag_enabled": true,
+    "detection_mode": "full_file_graphrag_llm_deep_audit",
     "total_vulns": 1,
     "statistics": {"Critical": 0, "High": 1, "Medium": 0, "Low": 0},
     "vulnerabilities": [
@@ -596,6 +736,7 @@ file_content 为选填参数。传入时后端优先检测该内容；不传时�
     "file_path": "D:/CodeShield/demo_project/app.py",
     "content_source": "file_path",
     "graphrag_enabled": true,
+    "detection_mode": "full_file_graphrag_llm_deep_audit",
     "total_vulns": 0,
     "statistics": {"Critical": 0, "High": 0, "Medium": 0, "Low": 0},
     "vulnerabilities": []
@@ -608,15 +749,23 @@ file_content 为选填参数。传入时后端优先检测该内容；不传时�
   "msg": "参数缺失：project_path, file_path 均为必填项"
 }
 
+SSE 进度流说明：
+当请求参数包含 "stream": true 时，接口返回 text/event-stream。每条事件格式为：
+data: {"type":"progress","stage":"llm_audit","percent":60,"message":"调用 LLM 进行完整文件深度审计"}
+
+最终结果事件格式为：
+data: {"type":"result","code":200,"msg":"文件漏洞检测完成","data":{...}}
+
 --------------------------------------------------
 
-16. 项目级漏洞检测
+17. 项目级漏洞检测
 POST /VulnerabilityDetection/ProjectDetection
 需要 Token
 
 请求参数：
 {
-  "project_path": "string，必填，要扫描的项目根目录绝对路径"
+  "project_path": "string，必填，要扫描的项目根目录绝对路径",
+  "stream": "boolean，选填，true 时返回 SSE 实时进度流"
 }
 
 请求示例：
@@ -630,6 +779,7 @@ POST /VulnerabilityDetection/ProjectDetection
   "msg": "项目漏洞扫描完成",
   "data": {
     "project_path": "string",
+    "detection_mode": "full_file_graphrag_llm_deep_audit",
     "summary": {
       "total_files_scanned": 8,
       "total_vulnerable_files": 1,
@@ -666,9 +816,97 @@ POST /VulnerabilityDetection/ProjectDetection
   "msg": "无效的项目路径"
 }
 
+SSE 进度流说明：
+当请求参数包含 "stream": true 时，接口返回 text/event-stream。每条事件格式为：
+data: {"type":"progress","stage":"scan_file_done","percent":45,"message":"已扫描 3/8 个文件"}
+
+最终结果事件格式为：
+data: {"type":"result","code":200,"msg":"项目漏洞扫描完成","data":{...}}
+
 --------------------------------------------------
 
-17. 文件单条漏洞修复
+18. 创建项目级漏洞扫描任务
+POST /VulnerabilityDetection/ProjectDetectionTask
+需要 Token
+
+说明：
+用于大项目深度扫描。接口只创建后台任务并立即返回 task_id，不等待全部文件扫描完成。
+后台任务会使用 asyncio 并发调度多个文件扫描任务，默认 concurrency=3，谁先完成就先更新进度；超时或失败文件写入 failed_files，全部完成后生成最终报告。
+
+请求参数：
+{
+  "project_path": "string，必填，要扫描的项目根目录绝对路径",
+  "concurrency": "number，选填，异步并发扫描数量，默认3，最大8"
+}
+
+成功返回：
+{
+  "code": 200,
+  "msg": "项目扫描任务已创建",
+  "data": {
+    "task_id": "string，扫描任务ID",
+    "project_path": "string",
+    "concurrency": 3,
+    "status": "pending/running/completed/failed",
+    "percent": 0,
+    "message": "任务已创建",
+    "total_files": 0,
+    "completed_files": 0,
+    "failed_files_count": 0,
+    "vulnerable_files": 0,
+    "failed_files": [],
+    "result": null
+  }
+}
+
+--------------------------------------------------
+
+19. 查询项目级漏洞扫描任务状态
+GET /VulnerabilityDetection/ProjectDetectionTask/{task_id}
+需要 Token
+
+成功返回：
+{
+  "code": 200,
+  "msg": "查询成功",
+  "data": {
+    "task_id": "string",
+    "status": "running/completed/failed",
+    "percent": 45,
+    "message": "已扫描 20/538 个文件",
+    "concurrency": 3,
+    "total_files": 538,
+    "completed_files": 20,
+    "failed_files_count": 2,
+    "vulnerable_files": 3,
+    "current_file": "src/example.cpp",
+    "failed_files": [
+      {"file_path": "src/large.cpp", "reason": "timeout"}
+    ],
+    "result": null
+  }
+}
+
+任务完成后 result 为完整项目报告，且 summary.failed_files 表示失败文件数量。
+
+--------------------------------------------------
+
+20. 订阅项目级漏洞扫描任务进度
+GET /VulnerabilityDetection/ProjectDetectionTask/{task_id}/stream
+需要 Token
+
+说明：
+返回 text/event-stream。适合前端展示实时进度条。
+
+进度事件示例：
+data: {"type":"progress","status":"running","stage":"scan_file_done","percent":45,"message":"已扫描 20/538 个文件","completed_files":20,"total_files":538,"failed_files_count":2}
+
+最终结果事件示例：
+data: {"type":"result","status":"completed","stage":"done","percent":100,"message":"项目漏洞扫描任务完成","result":{...}}
+
+--------------------------------------------------
+
+21. 文件单条漏洞修复
 POST /VulnerabilityDetection/FileVulnerabilityRepair
 需要 Token
 
@@ -733,7 +971,7 @@ POST /VulnerabilityDetection/FileVulnerabilityRepair
 }
 
 ==================================================
-18. 漏洞检测 PDF 报告生成
+22. 漏洞检测 PDF 报告生成
 ==================================================
 
 POST /VulnerabilityDetection/GeneratePDFReport

@@ -30,6 +30,19 @@ class ChromaUtil:
             pass
 
     @staticmethod
+    def clear_file_chunks(project_path, file_path):
+        """清除指定文件在 ChromaDB 中的旧向量块。"""
+        collection_name = ChromaUtil._get_collection_name(project_path)
+        try:
+            collection = client.get_collection(name=collection_name, embedding_function=emb_fn)
+            collection.delete(where={"file_path": file_path})
+            print(f"Cleared ChromaDB chunks for file: {file_path}")
+            return True
+        except Exception as e:
+            print(f"Error clearing ChromaDB chunks for file {file_path}: {e}")
+            return False
+
+    @staticmethod
     def save_chunks(project_path, file_path, chunks):
         """将代码切块存入向量库（单文件）"""
         collection_name = ChromaUtil._get_collection_name(project_path)

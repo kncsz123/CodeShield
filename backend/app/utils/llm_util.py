@@ -8,6 +8,7 @@ load_dotenv()
 GLM_API_KEY = os.environ.get("GLM_API_KEY", "c36d7dd3df274b41a149a34321fbbcc8.9twoVpOihMcc5ZQS")
 GLM_API_URL = os.environ.get("GLM_API_URL", "https://open.bigmodel.cn/api/paas/v4/chat/completions")
 GLM_MODEL = os.environ.get("GLM_MODEL", "glm-5.1")
+GLM4_AIR_MODEL = os.environ.get("GLM4_AIR_MODEL", "glm-4-air")
 
 
 class LLMUtil:
@@ -15,6 +16,7 @@ class LLMUtil:
         self.model_name = model_name or GLM_MODEL
         self.api_key = api_key or GLM_API_KEY
         self.api_url = api_url or GLM_API_URL
+        self.last_error = None
         if not self.api_key:
             print("Warning: GLM_API_KEY is not set. LLM calls will fail.")
 
@@ -31,6 +33,38 @@ class LLMUtil:
             "Content-Type": "application/json"
         }
 
+    def _post_chat_completion(self, data, timeout=120, error_label="LLM"):
+        self.last_error = None
+        try:
+            response = requests.post(
+                self.api_url,
+                headers=self._build_headers(),
+                json=data,
+                timeout=timeout
+            )
+            response.raise_for_status()
+            response_json = response.json()
+
+            if response_json and response_json.get("choices"):
+                message = response_json["choices"][0].get("message", {})
+                return (message.get("content") or "").strip()
+
+            print(f"{error_label} response did not contain choices: {response_json}")
+            return ""
+        except requests.exceptions.Timeout:
+            self.last_error = "timeout"
+            print(f"Error calling {error_label}: Request timed out.")
+            return ""
+        except requests.exceptions.RequestException as e:
+            self.last_error = str(e)
+            print(f"Error calling {error_label}: {e}")
+            print(f"Response content: {response.text if 'response' in locals() else 'N/A'}")
+            return ""
+        except Exception as e:
+            self.last_error = str(e)
+            print(f"An unexpected error occurred during {error_label} call: {e}")
+            return ""
+
     def get_completion(self, prompt, temperature=0.7, system_prompt=None,
                        max_tokens=8192, thinking_enabled=False):
         """基础调用：等待模型生成完成后一次性返回完整内容。"""
@@ -44,32 +78,18 @@ class LLMUtil:
         if thinking_enabled:
             data["thinking"] = {"type": "enabled"}
 
-        try:
-            response = requests.post(
-                self.api_url,
-                headers=self._build_headers(),
-                json=data,
-                timeout=120
-            )
-            response.raise_for_status()
-            response_json = response.json()
+        return self._post_chat_completion(data, error_label="LLM")
 
-            if response_json and response_json.get("choices"):
-                message = response_json["choices"][0].get("message", {})
-                return (message.get("content") or "").strip()
-
-            print(f"LLM response did not contain choices: {response_json}")
-            return ""
-        except requests.exceptions.Timeout:
-            print("Error calling LLM: Request timed out.")
-            return ""
-        except requests.exceptions.RequestException as e:
-            print(f"Error calling LLM: {e}")
-            print(f"Response content: {response.text if 'response' in locals() else 'N/A'}")
-            return ""
-        except Exception as e:
-            print(f"An unexpected error occurred during LLM call: {e}")
-            return ""
+    def get_glm4_air_completion(self, prompt, temperature=0.7, system_prompt=None,
+                                max_tokens=4096):
+        """使用 glm-4-air 基础调用，保留默认 GLM-5.1 调用不变。"""
+        data = {
+            "model": GLM4_AIR_MODEL,
+            "messages": self._build_messages(prompt, system_prompt),
+            "temperature": temperature,
+            "max_tokens": max_tokens
+        }
+        return self._post_chat_completion(data, error_label="glm-4-air")
 
     def stream_completion(self, prompt, temperature=0.7, system_prompt=None,
                           max_tokens=8192, thinking_enabled=False):

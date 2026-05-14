@@ -1,8 +1,11 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, Response, stream_with_context
+import json
 from utils.auth import token_required
 from services.ai_programming.InitGraph import init_graph_service
 from services.ai_programming.TabComplete import tab_complete_service
 from services.ai_programming.AiAsk import ai_ask_service
+from services.ai_programming.UpdateFileGraph import update_file_graph_service
+from utils.db_util import DBUtil
 
 ai_prog_bp = Blueprint('ai_prog', __name__)
 
@@ -16,6 +19,25 @@ def _parse_bool(value, default=False):
         return value.strip().lower() in ('true', '1', 'yes', 'y', 'on')
     return bool(value)
 
+def _sse_error(message, code=400):
+    payload = {
+        'code': code,
+        'type': 'error',
+        'percent': 0,
+        'stage': 'validate_params',
+        'message': message,
+        'msg': message
+    }
+    data = f"event: error\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+    return Response(
+        stream_with_context(iter([data])),
+        mimetype='text/event-stream',
+        headers={
+            'Cache-Control': 'no-cache',
+            'X-Accel-Buffering': 'no',
+            'Connection': 'keep-alive'
+        }
+    )
 
 @ai_prog_bp.route('/init_graph', methods=['POST'])
 @token_required
@@ -24,16 +46,35 @@ def init_graph(current_user_id):
     初始化图数据库与向量库控制层
     """
     try:
-        data = request.json
+        data = request.json or {}
         project_path = data.get('project_path')
 
         if not project_path:
-            return jsonify({'code': 400, 'msg': '项目路径不能为空'}), 400
+            return _sse_error('项目路径不能为空', 400)
 
-        # 调用服务层，传入用户ID和项目路径
         return init_graph_service(current_user_id, project_path)
     except Exception as e:
-        # 全局异常捕获
+        return _sse_error(f'服务器内部错误: {str(e)}', 500)
+
+
+@ai_prog_bp.route('/update_file_graph', methods=['POST'])
+@token_required
+def update_file_graph(current_user_id):
+    """
+    单文件图谱和向量块增量更新控制层
+    """
+    try:
+        data = request.json or {}
+        project_path = data.get('project_path')
+        file_path = data.get('file_path')
+        file_content = data.get('file_content')
+
+        if not all([project_path, file_path]):
+            return jsonify({'code': 400, 'msg': '参数缺失: project_path, file_path 均为必填项'}), 400
+
+        return update_file_graph_service(current_user_id, project_path, file_path, file_content)
+
+    except Exception as e:
         return jsonify({'code': 500, 'msg': f'服务器内部错误: {str(e)}'}), 500
 
 
@@ -48,13 +89,20 @@ def tab_complete(current_user_id):
         project_path = data.get('project_path')
         file_path = data.get('file_path')
         current_code = data.get('current_code')
-        cursor_code = data.get('cursor_code')  # 光标前的代码上下文
+        cursor_code = data.get('cursor_code')
+        stream = _parse_bool(data.get('stream'), False)
 
         if not all([project_path, file_path, current_code, cursor_code]):
             return jsonify({'code': 400, 'msg': '参数缺失'}), 400
 
-        # 调用服务层
-        return tab_complete_service(current_user_id, project_path, file_path, current_code, cursor_code)
+        return tab_complete_service(
+            current_user_id,
+            project_path,
+            file_path,
+            current_code,
+            cursor_code,
+            stream=stream
+        )
 
     except Exception as e:
         return jsonify({'code': 500, 'msg': f'服务器内部错误: {str(e)}'}), 500
@@ -79,7 +127,6 @@ def ai_ask(current_user_id):
             return jsonify(
                 {'code': 400, 'msg': '参数缺失: project_path, question 均为必填项'}), 400
 
-        # 调用服务层
         return ai_ask_service(
             current_user_id,
             project_path,
@@ -92,3 +139,39 @@ def ai_ask(current_user_id):
 
     except Exception as e:
         return jsonify({'code': 500, 'msg': f'服务器内部错误: {str(e)}'}), 500
+
+
+@ai_prog_bp.route('/ai_chat_records', methods=['GET', 'POST'])
+@token_required
+def ai_chat_records(current_user_id):
+    """
+    查询当前用户在指定项目下的 AI 对话记录。
+    """
+    try:
+        data = request.get_json(silent=True) or {}
+        project_path = data.get('project_path') or request.args.get('project_path')
+
+        if not project_path:
+            return jsonify({'code': 400, 'msg': '参数缺失: project_path 是必填项'}), 400
+
+        records = DBUtil.get_ai_chat_records(current_user_id, project_path)
+        for record in records:
+            created_at = record.get('created_at')
+            if created_at is not None:
+                record['created_at'] = created_at.strftime('%Y-%m-%d %H:%M:%S')
+
+        return jsonify({
+            'code': 200,
+            'msg': '查询成功',
+            'data': {
+                'user_id': current_user_id,
+                'project_path': project_path,
+                'total': len(records),
+                'records': records
+            }
+        }), 200
+
+    except Exception as e:
+        return jsonify({'code': 500, 'msg': f'查询 AI 对话记录失败: {str(e)}'}), 500
+
+

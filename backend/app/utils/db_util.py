@@ -6,6 +6,15 @@ from dotenv import load_dotenv
 # 加载配置文件
 load_dotenv()
 
+def _truncate_utf8(value, max_bytes):
+    if value is None:
+        return None
+    encoded = str(value).encode('utf-8')
+    if len(encoded) <= max_bytes:
+        return value
+    return encoded[:max_bytes].decode('utf-8', errors='ignore')
+
+
 class DBUtil:
     @staticmethod
     def query(sql, args=None):
@@ -21,7 +30,18 @@ class DBUtil:
         INSERT INTO ai_chat (user_id, project_path, question, answer, code_context)
         VALUES (%s, %s, %s, %s, %s)
         """
-        return execute_update(sql, (user_id, project_path, question, answer, code_context))
+        safe_code_context = _truncate_utf8(code_context, 60000)
+        return execute_update(sql, (user_id, project_path, question, answer, safe_code_context))
+
+    @staticmethod
+    def get_ai_chat_records(user_id, project_path):
+        sql = """
+        SELECT id, question, answer, created_at
+        FROM ai_chat
+        WHERE user_id = %s AND project_path = %s
+        ORDER BY created_at DESC, id DESC
+        """
+        return execute_query(sql, (user_id, project_path))
 
 def get_db_connection():
     """获取 MySQL 数据库连接"""

@@ -1,3 +1,5 @@
+import tkinter as tk
+from tkinter import filedialog
 from flask import Blueprint, request, jsonify
 from utils.auth import token_required
 from services.file.FileTraversal import traversal_service
@@ -20,6 +22,60 @@ def _request_data():
 def _get_param(name):
     data = _request_data()
     return data.get(name) or request.args.get(name)
+def _open_dialog(dialog_type):
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes('-topmost', True)
+    try:
+        if dialog_type == 'folder':
+            path = filedialog.askdirectory(title='选择文件夹')
+        elif dialog_type == 'open_file':
+            path = filedialog.askopenfilename(title='选择文件')
+        elif dialog_type == 'save_file':
+            path = filedialog.asksaveasfilename(title='创建文件', defaultextension='.txt')
+        elif dialog_type == 'create_folder_parent':
+            path = filedialog.askdirectory(title='选择新文件夹的父目录')
+        else:
+            path = ''
+    finally:
+        root.destroy()
+    return path.replace('\\', '/') if path else ''
+
+
+@file_bp.route('/SelectFolderPath', methods=['GET', 'POST'])
+@token_required
+def select_folder_path(current_user):
+    path = _open_dialog('folder')
+    if not path:
+        return jsonify({'code': 400, 'msg': '未选择文件夹'}), 400
+    return jsonify({'code': 200, 'msg': '选择文件夹成功', 'path': path}), 200
+
+
+@file_bp.route('/SelectFilePath', methods=['GET', 'POST'])
+@token_required
+def select_file_path(current_user):
+    path = _open_dialog('open_file')
+    if not path:
+        return jsonify({'code': 400, 'msg': '未选择文件'}), 400
+    return jsonify({'code': 200, 'msg': '选择文件成功', 'path': path}), 200
+
+
+@file_bp.route('/SelectCreateFilePath', methods=['GET', 'POST'])
+@token_required
+def select_create_file_path(current_user):
+    path = _open_dialog('save_file')
+    if not path:
+        return jsonify({'code': 400, 'msg': '未选择文件路径'}), 400
+    return jsonify({'code': 200, 'msg': '选择文件路径成功', 'path': path}), 200
+
+
+@file_bp.route('/SelectCreateFolderParent', methods=['GET', 'POST'])
+@token_required
+def select_create_folder_parent(current_user):
+    path = _open_dialog('create_folder_parent')
+    if not path:
+        return jsonify({'code': 400, 'msg': '未选择父文件夹'}), 400
+    return jsonify({'code': 200, 'msg': '选择父文件夹成功', 'path': path}), 200
 
 
 @file_bp.route('/FileTraversal', methods=['GET', 'POST'])
@@ -114,3 +170,4 @@ def rename_file(current_user):
         return rename_file_service(old_path, new_name)
     except Exception as e:
         return jsonify({'code': 500, 'msg': str(e)}), 500
+
